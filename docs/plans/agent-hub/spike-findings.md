@@ -22,6 +22,22 @@ Local smoke test (macOS with a local Claude login, no prompt sent): the server s
 
 ## Checks
 
+Local Docker test (2026-12-03): the pinned node image ran as uid 1000 with a read-only root
+filesystem and bind mounts standing in for the PVC and emptyDirs. No token was used and no prompt
+was sent.
+- `setup.sh` works on both linux/amd64 (about 2.5 minutes under emulation) and linux/arm64. It is
+  idempotent on an existing workspace (the second run took the `git pull` path), and the `gh`
+  checksum verified.
+- agent-host serves the page and the SDK session initialises natively on arm64. `/commands`
+  listed 53 commands, including all 5 skills on agent-config `main` (job-apply, job-search,
+  plan-create, pr-create, review-diff). Pods only get what is on agent-config `main`: the other
+  skills in a local `~/.claude/skills` (Cloudflare and others) are not in that repo.
+- Under amd64 *emulation* the Claude binary (Bun) segfaults with "CPU lacks AVX support". This is
+  QEMU on Apple silicon, not a cluster issue (the nodes' Ryzen CPUs have AVX2), but it means
+  amd64 images can't be smoke-tested this way on a Mac.
+- The fixture repos' skills are not in the startup command list, as expected; check 9 covers
+  discovery.
+
 | # | Check | How | Result |
 |---|-------|-----|--------|
 | 1 | OAuth token works from a restricted pod (direct) | `direct` overlay; send "say hi" | |

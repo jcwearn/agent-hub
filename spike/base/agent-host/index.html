@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-hub spike</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+  #log { flex: 1; overflow-y: auto; padding: 8px; }
+  .ev { border-left: 3px solid #ccc; padding: 2px 8px; margin: 4px 0; white-space: pre-wrap; word-break: break-word; }
+  .user { border-color: #2563eb; } .text { border-color: #16a34a; } .tool { border-color: #a855f7; font-family: monospace; font-size: 12px; }
+  .perm { border-color: #f59e0b; background: #fffbeb; } .meta { color: #666; font-size: 12px; } .err { border-color: #dc2626; color: #dc2626; }
+  form { display: flex; gap: 4px; padding: 8px; border-top: 1px solid #ddd; flex-wrap: wrap; }
+  textarea { flex: 1 1 100%; min-height: 3em; font: inherit; }
+  button, select { font: inherit; padding: 4px 10px; }
+  details summary { cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="log"></div>
+<form id="f">
+  <textarea id="t" placeholder="Message (Ctrl/Cmd+Enter to send)"></textarea>
+  <button type="submit">Send</button>
+  <button type="button" id="stop">Interrupt</button>
+  <select id="mode">
+    <option>default</option><option>plan</option><option>acceptEdits</option><option>auto</option>
+  </select>
+  <button type="button" id="setmode">Set mode</button>
+  <button type="button" id="cmds">/commands</button>
+</form>
+<script>
+const log = document.getElementById("log");
+const post = (path, data) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data ?? {}) }).then((r) => r.json());
+let live = null; // element receiving streamed text deltas
+
+function add(cls, text) {
+  const div = document.createElement("div");
+  div.className = "ev " + cls;
+  div.textContent = text;
+  const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
+  log.appendChild(div);
+  if (stick) log.scrollTop = log.scrollHeight;
+  return div;
+}
+
+function addRaw(label, obj) {
+  const d = add("meta", "");
+  const det = document.createElement("details");
+  const sum = document.createElement("summary");
+  sum.textContent = label;
+  const pre = document.createElement("pre");
+  pre.textContent = JSON.stringify(obj, null, 2);
+  det.append(sum, pre);
+  d.appendChild(det);
+}
+
+function onSdk(m) {
+  if (m.type === "stream_event") {
+    const e = m.event;
+    if (e.type === "content_block_start" && e.content_block.type === "text") live = add("text", "");
+    else if (e.type === "content_block_delta" && e.delta.type === "text_delta" && live) live.textContent += e.delta.text;
+    else if (e.type === "content_block_stop") live = null;
+    return;
+  }
+  if (m.type === "assistant") {
+    for (const b of m.message.content) if (b.type === "tool_use") add("tool", "→ " + b.name + " " + JSON.stringify(b.input).slice(0, 400));
+    return;
+  }
+  if (m.type === "user" && Array.isArray(m.message.content)) {
+    for (const b of m.message.content) if (b.type === "tool_result") {
+      const c = typeof b.content === "string" ? b.content : JSON.stringify(b.content);
+      add("tool", "← " + (b.is_error ? "ERROR " : "") + c.slice(0, 600));
+    }
+    return;
+  }
+  if (m.type === "system" && m.subtype === "init") return addRaw("init: model " + m.model + ", mode " + m.permissionMode + ", " + m.skills.length + " skills, " + m.slash_commands.length + " commands", m);
+  if (m.type === "result") return add(m.is_error ? "err" : "meta", "result: " + m.subtype + " · turns " + m.num_turns + " · $" + (m.total_cost_usd ?? 0).toFixed(4));
+  addRaw(m.type + (m.subtype ? "/" + m.subtype : ""), m);
+}
+
+function onPermission(p) {
+  const div = add("perm", (p.isPlan ? "PLAN APPROVAL\n\n" + (p.input.plan ?? "") : "Permission: " + (p.title ?? p.toolName) + "\n" + JSON.stringify(p.input).slice(0, 800)) + "\n");
+  const btn = (label, decision) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.onclick = () => { post("/permissions/" + p.id, decision); div.querySelectorAll("button").forEach((x) => (x.disabled = true)); };
+    div.appendChild(b);
+  };
+  if (p.isPlan) {
+    btn("Approve", { allow: true });
+    btn("Approve + auto-accept edits", { allow: true, mode: "acceptEdits" });
+    btn("Keep planning", { allow: false, message: "Keep planning; the user will follow up with feedback." });
+  } else {
+    btn("Allow", { allow: true });
+    btn("Deny", { allow: false });
+  }
+}
+
+const es = new EventSource("/events");
+es.addEventListener("sdk", (e) => onSdk(JSON.parse(e.data)));
+es.addEventListener("user", (e) => add("user", JSON.parse(e.data).text));
+es.addEventListener("permission_request", (e) => onPermission(JSON.parse(e.data)));
+es.addEventListener("permission_decision", (e) => add("meta", "decision: " + e.data));
+es.addEventListener("mode", (e) => add("meta", "mode: " + e.data));
+es.addEventListener("host", (e) => add("meta", "host: " + e.data));
+es.addEventListener("stderr", (e) => add("err", JSON.parse(e.data)));
+
+const t = document.getElementById("t");
+document.getElementById("f").onsubmit = (e) => { e.preventDefault(); if (t.value.trim()) post("/message", { text: t.value }); t.value = ""; };
+t.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) document.getElementById("f").requestSubmit(); };
+document.getElementById("stop").onclick = () => post("/interrupt").then((r) => add("meta", "interrupt: " + JSON.stringify(r)));
+document.getElementById("setmode").onclick = () => post("/mode", { mode: document.getElementById("mode").value }).then((r) => add("meta", "mode: " + JSON.stringify(r)));
+document.getElementById("cmds").onclick = () => fetch("/commands").then((r) => r.json()).then((r) => addRaw("commands (" + r.length + ")", r));
+</script>
+</body>
+</html>

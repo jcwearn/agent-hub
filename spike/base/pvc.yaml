@@ -1,0 +1,11 @@
+# Default class for the spike only. The real thing gets truenas-nfs-sandbox (Phase 1).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: workspace
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: truenas-nfs-rwx
+  resources:
+    requests:
+      storage: 10Gi

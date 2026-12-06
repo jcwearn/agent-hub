@@ -9,7 +9,7 @@
 | 2. Session runtime and chat | Not Started | — | — |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
-| 5. In-UI secret entry | Not Started | — | — |
+| 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
 | 7. Multi-agent orchestration | Not Started | — | — |
 

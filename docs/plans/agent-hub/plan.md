@@ -55,7 +55,7 @@ session pod (1 per thread) ──outbound WebSocket──> controller
   - PVCs are garbage-collected 30 days after a thread is archived or goes idle. Deleting a PVC is a controller action and is recorded in the audit log.
   - Cap on concurrently active pods (default 4). Requests about 250m/512Mi, limits about 2 CPU/4Gi. Spread across the 3 nodes.
   - PSS `restricted`.
-- **devbox image**: git, gh, node, go, python, jq, yq, kubectl, flux, kustomize, tofu and sops (no key). Versions pinned and digest-pinned, bumped by Renovate. Pods cannot run Docker builds (no privileged mode); CI handles images.
+- **devbox image**: git, gh, node, go, python, jq, yq, kubectl, flux, kustomize and tofu. No sops: k3s-cluster keeps no secrets in git (Bitwarden + External Secrets since December 2026), and the two repos that still use SOPS (homeassistant-config, udm-pro) are decrypted only on my machine and in their own CI. Versions pinned and digest-pinned, bumped by Renovate. Pods cannot run Docker builds (no privileged mode); CI handles images.
 - **Skills and config**:
   - At pod start, `jcwearn/agent-config` is cloned into `~/.claude` (rules, skills, settings) at main HEAD.
   - Repo skills come from each checkout's `.claude/` via project setting sources.
@@ -81,9 +81,9 @@ Enforcement is layered. The platform layers are the security boundary; Claude Co
 1. **Credential isolation**: no GitHub token in the pod. `git` and `gh` go through **github-proxy**: `url.insteadOf` for git, and `GH_HOST` pointing at the proxy's `/api/v3` and GraphQL endpoints. The proxy holds the App credentials and checks every REST method+path, every GraphQL mutation name, and the ref updates in each git push. Every decision is written to the audit log.
 2. **GitHub App permissions**: contents, pull_requests, issues and workflows write; actions read/write for re-runs; checks read. No administration, secrets or members permissions.
 3. **Repo rulesets as a backstop**: default branches require a PR and block force-push and deletion. Agents cannot bypass them.
-4. **Claude Code settings** in the pod: deny rules and a PreToolUse hook refuse `gh pr merge`, `git push --force` to non-agent branches, `gh repo delete`, `gh api -X DELETE`, and reads of `*.sops.yaml` secrets. This gives fast, clear refusals before a call reaches the proxy.
+4. **Claude Code settings** in the pod: deny rules and a PreToolUse hook refuse `gh pr merge`, `git push --force` to non-agent branches, `gh repo delete`, `gh api -X DELETE`, `kubectl get secret` and `helm get values|manifest` (the ServiceAccount cannot read Secrets anyway, and Helm keeps rendered Secrets in its release Secrets). This gives fast, clear refusals before a call reaches the proxy.
 5. **k8s**: PSS restricted; the ServiceAccount has only `view` and read-only CRDs, with no Secrets access. NetworkPolicy egress allows DNS, the controller, the API server and 443 to the internet; RFC1918, CGNAT and link-local ranges are blocked, so the pod cannot reach LAN services.
-6. **Anthropic token**: the spike (Phase 0) checks whether a controller-side credential proxy (`ANTHROPIC_BASE_URL`) works with the OAuth token, so the token never enters the pod. If it does not, the token is mounted only into agent-host's env (stripped from Bash-tool subprocess env via settings), with a token-age metric and a documented rotation runbook. This residual risk is called out explicitly.
+6. **Anthropic token**: the spike (Phase 0) checks whether a controller-side credential proxy (`ANTHROPIC_BASE_URL`) works with the OAuth token, so the token never enters the pod. If it does not, the token is mounted only into agent-host's env (stripped from Bash-tool subprocess env via settings), with a token-age metric and a rotation runbook (edit the value in Bitwarden, force-sync the ExternalSecret; the same path medic's token uses). This residual risk is called out explicitly.
 
 | Allowed autonomously | Needs in-UI approval | Always denied |
 |---|---|---|
@@ -92,7 +92,7 @@ Enforcement is layered. The platform layers are the security boundary; Claude Co
 | Open PRs, edit its own PRs, comment on PRs and issues, open issues | Close a PR or issue it didn't open | Push to default or protected branches; delete branches, tags or refs |
 | Read CI logs; re-run failed jobs | Add or remove labels (labels can drive release workflows) | Delete or transfer repos; change settings, rulesets, collaborators, secrets, webhooks, deploy keys or Actions config |
 | WebFetch, WebSearch; `kubectl get/logs/describe` (read-only) | | Create releases or tags; delete issues, comments or packages |
-| `checkout_repo` within the registry | Pushes that modify `.sops.yaml` (its recipients decide who can decrypt) | Any repo outside the registry; any write to the cluster; decrypting SOPS files (no private key exists anywhere it can reach) |
+| `checkout_repo` within the registry | Pushes adding or changing an ExternalSecret that reads a key outside its own `<namespace>.` prefix (`shared.*`, another namespace's key) or from `bitwarden-cloudflare` (see below) | Any repo outside the registry; any write to the cluster; any Bitwarden access (no machine-account token reaches the sandbox); decrypting the SOPS files left in homeassistant-config and udm-pro (no private key exists anywhere it can reach) |
 
 ## Human-in-the-loop: approvals, handoffs, secrets
 
@@ -103,15 +103,14 @@ Every "the agent needs me" moment falls into one of three tiers. Each appears as
    - MCP tool `request_user_action(title, why, branch?, commands[], expected_outcome)`.
    - The card shows copyable commands (with `git fetch && git switch <branch>` prepended when a branch is given) and three responses: **Done**, **Done, here's the output** (paste box, fed back to the agent as untrusted data), and **Declined + reason**.
    - This is also the universal fallback when a tier-3 request below doesn't fit.
-3. **Secret entry: the agent never sees plaintext.** SOPS with age encrypts with *public* recipients only, so the controller can encrypt without being able to decrypt.
-   - MCP tool `request_secret(repo, path, k8s_secret{name, namespace}, keys[{name, description, generate?: bool}])`. The path must match a `.sops.yaml` creation rule and the branch must be the agent's.
-   - The card shows repo, branch, path, Secret name and namespace, plus one masked input per key. A **Generate** option makes the controller create a random value, so neither I nor the agent ever sees it; this suits DB passwords and webhook tokens.
-   - On submit, the controller builds the Secret YAML (`stringData`), pipes it through `sops --encrypt` over stdin, and commits the ciphertext to the agent's branch through the GitHub App, so the commit is authored as the App. The controller image gains the sops binary.
-   - **Recipients** are taken from `.sops.yaml` on the repo's **default branch** and must also be in the controller's configured allowlist of age public keys. This stops an agent from adding its own recipient on its branch and making the new secret decryptable by a key it holds. Changes to `.sops.yaml` itself fall in the approval tier.
-   - Plaintext lives only in request memory. It is never persisted or logged, and the HTTP handler is excluded from request logging. The audit log records only metadata: who, repo, path, key names, the commit SHA, and whether each value was generated or entered.
-   - The agent receives `{path, commit_sha, secret_name, keys}` and can reference the Secret in manifests. It can read the encrypted file, which is harmless.
-   - **Limitation:** adding a key to an *existing* encrypted file requires decryption. v1 supports *new file* and *replace whole Secret* (re-enter every key). Anything else falls back to a handoff card with the `sops` command to run locally.
-   - **Later extension:** GitHub Actions secrets use the same encrypt-only model (libsodium sealed box with the repo's public key). The controller's token would gain `secrets:write`; the sandbox proxy's token never would.
+3. **Secret handoff: values never pass through agent-hub.** Secrets live in Bitwarden Secrets Manager and External Secrets Operator syncs them into the cluster through a read-only machine account. I set every value in the Bitwarden web UI, as with `/add-secret` today. No write-capable Bitwarden token exists in agent-hub, so there is nothing for a compromised controller or sandbox to misuse.
+   - The agent writes the ExternalSecret on its branch, following k3s-cluster's `/add-secret` (names `<namespace>.<secret>.<key>`, or an existing `shared.<name>.<key>`), and opens the PR as a draft.
+   - MCP tool `request_secret(repo, branch, externalsecret_path, keys[{bitwarden_name, description, kind: entered|random}])`. The controller reads the ExternalSecret from the branch and refuses the card unless the keys match its `remoteRef`s, the store is `bitwarden`, and every name either has the ExternalSecret's own namespace prefix or is approved under tier 1.
+   - The card shows the project (`k3s-cluster`), each Bitwarden name with a copy button, what the value is, a link to the vault, and for `random` keys the local command `openssl rand -hex 32 | tr -d '\n' | pbcopy`. It has no input field, and the API rejects any value field. Responses: **Created**, **Declined + reason**.
+   - After **Created** the PR can leave draft. After merge, ESO syncs a new ExternalSecret on creation, so the agent confirms `SecretSynced` with its read-only `kubectl` and reports it in the thread. A changed value needs a force-sync, which is a write to the cluster, so that is a handoff card with the `kubectl annotate ... force-sync` command.
+   - The audit log records repo, branch, ExternalSecret path, Bitwarden names and the decision.
+   - **Why the cross-namespace row in the approval tier:** `ClusterSecretStore/bitwarden` has no namespace conditions, so any merged ExternalSecret can copy any cluster credential into any namespace. My PR review is the real gate; the approval card makes the risky reference impossible to miss.
+   - **Other secret kinds** are handoffs: GitHub Actions secrets (`gh secret set NAME --repo ...`, which prompts for the value), the gitignored `secrets.enc.env` in the infra repos, and the SOPS files in homeassistant-config and udm-pro (the `sops` command to run locally).
 
 **Non-goal for now:** secrets the agent needs to *use* at runtime (for example, an API key to call a service while testing). If that need comes up, the answer is injection through a proxy, never env vars in the pod.
 
@@ -146,7 +145,7 @@ Later tables: `automations` and `automation_runs`.
   - truenas-infra (OpenTofu): the `k8s-nfs-sandbox` dataset, its refquota, its NFS export and a short snapshot tier in `snapshots.tf`. This PR has to land before the k3s-cluster PR.
   - namespace, deployment, service, httproute and securitypolicy
   - CNPG postgresql with R2 backup on a free cron slot
-  - SOPS secrets, NetworkPolicy, RBAC (controller may create pods, PVCs and Secrets in its own namespace only)
+  - ExternalSecrets through `/add-secret` (Claude token, GitHub App key, OIDC client secret; R2 backup credentials from `bitwarden-cloudflare`'s `shared.postgres-backup-r2.*`), with the Flux Kustomization depending on `external-secrets-store`; NetworkPolicy, RBAC (controller may create pods, PVCs and Secrets in its own namespace only)
   - CoreDNS rewrite, a mkdocs page, and listings in README, CLAUDE.md and the mkdocs index
 - Acceptance: authenticated SPA at `agents.${DOMAIN}`. Threads can be created, listed and renamed, but there is no agent yet.
 
@@ -166,17 +165,17 @@ Later tables: `automations` and `automation_runs`.
 - `@repo` autocomplete from the registry (several per message, and repos can be added mid-thread); `checkout_repo` for generic chats; the multi-repo workspace (CLAUDE.md imports, namespaced skill links, `thread_repos`, repo chips with branch and PR status).
 - `/skill` autocomplete for shared and repo skills.
 - Attachments (images and files); a workspace file browser and diff view.
-- Handoff cards (`request_user_action`), the simple fallback for secrets and destructive commands from day one.
+- Handoff cards (`request_user_action`), the fallback for destructive commands and anything else from day one.
 - Acceptance:
   - The plan → approve → execute → PR flow works from the phone.
   - One thread touching `@k3s-cluster @alert-agent` opens one linked PR per repo, and uses a repo-specific skill from each.
 
-### Phase 5: In-UI secret entry
-- `request_secret` MCP tool, the secret card UI (masked inputs, Generate), controller-side `sops --encrypt` with the default-branch and allowlist recipient checks, an App commit to the agent branch, and audit metadata.
+### Phase 5: Secret handoff
+- Small: `request_secret` MCP tool, the ExternalSecret checks (keys match `remoteRef`s, store, namespace prefix), the secret card, the cross-namespace approval, post-merge `SecretSynced` reporting, and audit metadata. Replaces the earlier in-UI `sops --encrypt` design, which k3s-cluster's move to Bitwarden made obsolete.
 - Acceptance:
-  - An agent adding a new app to k3s-cluster requests a secret; I enter it on my phone; the branch gets a `*.sops.yaml` that passes k3s-cluster CI (including the duplicate-MAC check); Flux decrypts it after merge.
-  - A test proves the plaintext appears in no DB row, log line, or pod filesystem or env.
-  - A test proves a `.sops.yaml` modified on the agent branch doesn't change the recipients.
+  - An agent adding a new app to k3s-cluster writes the ExternalSecret and raises a card; I create the values in Bitwarden from my phone; after merge the agent reports the ExternalSecret `SecretSynced`.
+  - An ExternalSecret reading `shared.*`, another namespace's key, or `bitwarden-cloudflare` raises an approval card and stays blocked until I decide.
+  - A test proves the secret API accepts no value field.
 
 ### Phase 6: Audit and mobile polish
 - An audit log page with filters (thread, repo, kind, decision, date), a per-thread timeline, and JSON export. Structured logs also go to Loki.

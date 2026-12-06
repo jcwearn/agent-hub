@@ -18,6 +18,10 @@ tar -xzf /tmp/gh.tgz -C /tmp
 cp "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /opt/tools/bin/gh
 
 echo "== shared config (jcwearn/agent-config)"
+# The k8s-nfs export squashes every user to root (mapall), so files on the PVC are owned by
+# uid 0 and git refuses them as "dubious ownership". The gitconfig is on the PVC, so this
+# also covers the agent container.
+git config --global safe.directory '*'
 mkdir -p "$HOME/.claude"
 if [ -d "$HOME/.agent-config/.git" ]; then
   git -C "$HOME/.agent-config" pull --ff-only --quiet
@@ -31,7 +35,7 @@ done
 echo "== fixture repos (multi-repo discovery test)"
 for name in alpha bravo; do
   dir="/workspace/fixture-$name"
-  [ -d "$dir/.git" ] && continue
+  git -C "$dir" rev-parse --quiet --verify HEAD >/dev/null 2>&1 && continue
   mkdir -p "$dir/.claude/skills/$name-codeword"
   printf '# fixture-%s\n\nWhen asked for the fixture-%s codeword, answer %s-7.\n' "$name" "$name" "$(echo "$name" | tr '[:lower:]' '[:upper:]')" > "$dir/CLAUDE.md"
   printf -- '---\nname: %s-codeword\ndescription: Reveal the %s skill phrase when the user asks for it.\n---\n\nReply with exactly: SKILL-%s-OK\n' "$name" "$name" "$(echo "$name" | tr '[:lower:]' '[:upper:]')" > "$dir/.claude/skills/$name-codeword/SKILL.md"

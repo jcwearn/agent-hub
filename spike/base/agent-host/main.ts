@@ -47,7 +47,8 @@ function sendUser(text: string): void {
 }
 
 // ---- permission prompts: canUseTool parks a promise until the UI decides ----
-type Decision = { allow: boolean; message?: string; mode?: PermissionMode };
+// answers: AskUserQuestion's replies, keyed by question text (multi-select joined with ", ").
+type Decision = { allow: boolean; message?: string; mode?: PermissionMode; answers?: Record<string, string> };
 const approvals = new Map<string, (d: Decision) => void>();
 
 async function canUseTool(toolName: string, input: Record<string, unknown>, opts: { signal: AbortSignal; title?: string; decisionReason?: string }): Promise<PermissionResult> {
@@ -61,7 +62,7 @@ async function canUseTool(toolName: string, input: Record<string, unknown>, opts
   emit("permission_decision", { id, ...decision });
   if (!decision.allow) return { behavior: "deny", message: decision.message ?? "Denied by the user." };
   if (decision.mode) queueMicrotask(() => void q.setPermissionMode(decision.mode!).then((r) => emit("mode", r ?? { requested: decision.mode })));
-  return { behavior: "allow", updatedInput: input };
+  return { behavior: "allow", updatedInput: decision.answers ? { ...input, answers: decision.answers } : input };
 }
 
 // ---- the session ----

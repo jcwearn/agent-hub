@@ -80,7 +80,50 @@ function onSdk(m) {
   addRaw(m.type + (m.subtype ? "/" + m.subtype : ""), m);
 }
 
+// AskUserQuestion: one select per question (or checkboxes for multiSelect) plus an "other" box;
+// the answers go back as updatedInput.answers, keyed by question text.
+function onQuestion(p) {
+  const div = add("perm", "QUESTION\n");
+  const readers = [];
+  for (const q of p.input.questions) {
+    const box = document.createElement("fieldset");
+    const leg = document.createElement("legend");
+    leg.textContent = q.header + ": " + q.question;
+    box.appendChild(leg);
+    const picks = q.options.map((o) => {
+      const lab = document.createElement("label");
+      const inp = document.createElement("input");
+      inp.type = q.multiSelect ? "checkbox" : "radio";
+      inp.name = p.id + q.question;
+      inp.value = o.label;
+      lab.append(inp, " " + o.label + " — " + (o.description ?? ""));
+      box.append(lab, document.createElement("br"));
+      return inp;
+    });
+    const other = document.createElement("input");
+    other.placeholder = "Other (overrides the choice above)";
+    other.style.width = "60%";
+    box.appendChild(other);
+    div.appendChild(box);
+    readers.push(() => [q.question, other.value.trim() || picks.filter((x) => x.checked).map((x) => x.value).join(", ")]);
+  }
+  const send = document.createElement("button");
+  send.textContent = "Answer";
+  send.onclick = () => {
+    const answers = Object.fromEntries(readers.map((r) => r()));
+    post("/permissions/" + p.id, { allow: true, answers });
+    div.querySelectorAll("button, input").forEach((x) => (x.disabled = true));
+  };
+  const skip = document.createElement("button");
+  skip.textContent = "Reply in chat instead";
+  skip.onclick = () => { post("/permissions/" + p.id, { allow: false, message: "The user will reply in chat instead." }); div.querySelectorAll("button, input").forEach((x) => (x.disabled = true)); };
+  div.append(send, skip);
+  cards.set(p.id, div);
+  log.scrollTop = log.scrollHeight;
+}
+
 function onPermission(p) {
+  if (p.toolName === "AskUserQuestion") return onQuestion(p);
   const div = add("perm", (p.isPlan ? "PLAN APPROVAL\n\n" + (p.input.plan ?? "") : "Permission: " + (p.title ?? p.toolName) + "\n" + JSON.stringify(p.input).slice(0, 800)) + "\n");
   const btn = (label, decision) => {
     const b = document.createElement("button");
@@ -105,7 +148,7 @@ es.addEventListener("sdk", (e) => onSdk(JSON.parse(e.data)));
 es.addEventListener("user", (e) => add("user", JSON.parse(e.data).text));
 es.addEventListener("permission_request", (e) => onPermission(JSON.parse(e.data)));
 es.addEventListener("permission_decision", (e) => {
-  cards.get(JSON.parse(e.data).id)?.querySelectorAll("button").forEach((x) => (x.disabled = true));
+  cards.get(JSON.parse(e.data).id)?.querySelectorAll("button, input").forEach((x) => (x.disabled = true));
   add("meta", "decision: " + e.data);
 });
 es.addEventListener("mode", (e) => add("meta", "mode: " + e.data));

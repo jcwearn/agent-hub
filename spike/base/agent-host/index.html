@@ -32,12 +32,14 @@
 const log = document.getElementById("log");
 const post = (path, data) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data ?? {}) }).then((r) => r.json());
 let live = null; // element receiving streamed text deltas
+const cards = new Map(); // permission id -> card, so replayed decisions disable their buttons
+const atBottom = () => log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
 
 function add(cls, text) {
   const div = document.createElement("div");
   div.className = "ev " + cls;
   div.textContent = text;
-  const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
+  const stick = atBottom();
   log.appendChild(div);
   if (stick) log.scrollTop = log.scrollHeight;
   return div;
@@ -58,7 +60,7 @@ function onSdk(m) {
   if (m.type === "stream_event") {
     const e = m.event;
     if (e.type === "content_block_start" && e.content_block.type === "text") live = add("text", "");
-    else if (e.type === "content_block_delta" && e.delta.type === "text_delta" && live) live.textContent += e.delta.text;
+    else if (e.type === "content_block_delta" && e.delta.type === "text_delta" && live) { const stick = atBottom(); live.textContent += e.delta.text; if (stick) log.scrollTop = log.scrollHeight; }
     else if (e.type === "content_block_stop") live = null;
     return;
   }
@@ -94,13 +96,18 @@ function onPermission(p) {
     btn("Allow", { allow: true });
     btn("Deny", { allow: false });
   }
+  cards.set(p.id, div);
+  log.scrollTop = log.scrollHeight;
 }
 
 const es = new EventSource("/events");
 es.addEventListener("sdk", (e) => onSdk(JSON.parse(e.data)));
 es.addEventListener("user", (e) => add("user", JSON.parse(e.data).text));
 es.addEventListener("permission_request", (e) => onPermission(JSON.parse(e.data)));
-es.addEventListener("permission_decision", (e) => add("meta", "decision: " + e.data));
+es.addEventListener("permission_decision", (e) => {
+  cards.get(JSON.parse(e.data).id)?.querySelectorAll("button").forEach((x) => (x.disabled = true));
+  add("meta", "decision: " + e.data);
+});
 es.addEventListener("mode", (e) => add("meta", "mode: " + e.data));
 es.addEventListener("host", (e) => add("meta", "host: " + e.data));
 es.addEventListener("stderr", (e) => add("err", JSON.parse(e.data)));

@@ -4,7 +4,7 @@
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
-| 0. Spike: SDK in a restricted pod | In Progress | 2026-12-03 | Spike code and manifests in `spike/`; checks not yet run on the cluster |
+| 0. Spike: SDK in a restricted pod | In Progress | 2026-12-06 | All 13 checks run on the cluster (`spike-findings.md`); token decision made: controller-side credential proxy. Plan updates pending |
 | 1. Skeleton and deploy | Not Started | — | — |
 | 2. Session runtime and chat | Not Started | — | — |
 | 3. Guardrails and credential isolation | Not Started | — | — |
@@ -26,3 +26,11 @@
 - Next: apply `spike/overlays/direct`, create the secret, and work through the checks in
   `spike-findings.md`; then the `proxy` overlay. Record the token-handling decision, and fold any
   plan changes into plan.md (candidate: the SDK's `sessionStore` option for session persistence).
+- 2026-12-06: All 13 spike checks run on the cluster, `direct` then `proxy`. Decision: controller-side
+  credential proxy with per-session bearer tokens. Plan changes to fold in: the sandbox dataset maps
+  NFS users to uid 1000, not root; `tini` as PID 1; a git bot identity per session; nested repos'
+  skills/CLAUDE.md are not discovered natively, so keep the symlink + `@import` approach, but name
+  autocomplete entries by directory, and restart the query with `resume` when a repo is added; a
+  running-tasks panel and agent-initiated turns; queued-message UI; AskUserQuestion card; usage from
+  `rate_limit_event`; hub settings override agent-config (`autoMode`, plugins). The spike pod is still
+  running on the `proxy` overlay; delete the `agent-hub-spike` namespace when done.

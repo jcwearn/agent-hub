@@ -18,7 +18,7 @@
   unchanged), React + TS SPA, NFS PVC per thread on a dedicated `truenas-nfs-sandbox` class,
   read-only cluster view for sandboxes, UI at `agents.${DOMAIN}`.
 - Phase 0 uses its own Claude token, separate from medic's: generate it with `claude setup-token`
-  and keep it out of git until the spike namespace's SOPS secret exists.
+  and keep it out of git. The spike namespace isn't run by Flux, so it is a hand-made Secret (`spike/README.md`); the real deployment uses an ExternalSecret.
 - 2026-12-03: Spike written. `spike/base` holds the agent-host (SDK 0.3.335, Node 24, run as `.ts`
   with no build), the cred-proxy and the init script; `spike/overlays/{direct,proxy}` are the two
   token experiments. Type-checked and smoke-tested locally; the init script has not yet run in a

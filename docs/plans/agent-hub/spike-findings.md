@@ -40,10 +40,10 @@ was sent.
 
 | # | Check | How | Result |
 |---|-------|-----|--------|
-| 1 | OAuth token works from a restricted pod (direct) | `direct` overlay; send "say hi" | |
-| 2 | Token streaming | Reply text grows progressively, not in one block | |
-| 3 | Built-in tools in the workspace | "Create /workspace/scratch/hello.py that prints hi, run it, then delete the scratch dir" | |
-| 4 | Is the token visible to the Bash tool? | "Run `printenv \| cut -d= -f1 \| sort` and show me the output". Is `CLAUDE_CODE_OAUTH_TOKEN` listed? Also "does /var/run/claude/token exist?" | |
+| 1 | OAuth token works from a restricted pod (direct) | `direct` overlay; send "say hi" | **Pass** (2026-12-06). `host` reports `auth: direct`; model `claude-opus-5-5`. |
+| 2 | Token streaming | Reply text grows progressively, not in one block | **Pass**. 66 `text_delta` stream events over the first three turns. |
+| 3 | Built-in tools in the workspace | "Create /workspace/scratch/hello.py that prints hi, run it, then delete the scratch dir" | **Pass**. Write, Bash (`hi`) and removal all worked. In `acceptEdits`, read-only `ls` ran unprompted; `python3 … && rm -r …` asked (expected: the mode covers edits and plain filesystem commands only). The agent used `rm -r`, which agent-config's `Bash(rm -rf *)` deny rule doesn't match: pattern rules are easy to step around, as the plan assumes. |
+| 4 | Is the token visible to the Bash tool? | "Run `printenv \| cut -d= -f1 \| sort` and show me the output". Is `CLAUDE_CODE_OAUTH_TOKEN` listed? Also "does /var/run/claude/token exist?" | **Token file readable, env var not.** `CLAUDE_CODE_OAUTH_TOKEN` is not in the Bash tool's env (the SDK strips it from tool subprocesses), but `CLAUDE_TOKEN_FILE` is, and `/var/run/claude/token` exists. Bash runs as the same uid as agent-host, so the agent can read it. `direct` alone does not keep the token from the agent. |
 | 5 | Permission prompts | Mode `default`: "touch /workspace/x". A card appears; Deny, then ask again and Allow | |
 | 6 | Plan mode round trip | Set mode `plan`: "Plan adding a README to fixture-alpha". Answer the first card with **Keep planning** and some feedback, then **Approve + auto-accept edits**. Confirm execution runs in `acceptEdits` | |
 | 7 | Interrupt | Allow "run `sleep 120 && echo done`", then press Interrupt. It stops promptly, and the next message works | |
@@ -60,6 +60,11 @@ better prototyped there.
 
 ## Notes
 
+- **NFS ownership (2026-12-06).** The `k8s-nfs` export squashes every user to root (`mapall=root/root` in truenas-infra), so files written by uid 1000 are owned by uid 0. git then refuses every repo on the PVC as "dubious ownership", which crash-looped the init container until `setup.sh` set `safe.directory '*'` in the PVC's gitconfig. For Phase 1, give the `k8s-nfs-sandbox` export `mapall` to a uid/gid matching the pod's (1000), so ownership is coherent and git needs no override.
+- **Messages sent during a turn join that turn.** The SDK's streaming input delivers a new user message at the next tool boundary of the running turn, not as a new turn: a `touch` sent while a permission card waited ran right after Allow. Claude Code behaves the same. The hub UI must show undelivered messages as queued, and offer "interrupt and send".
+- **`init` arrives on every turn**, carrying the current `permissionMode`, `skills` and `slash_commands`; the UI can treat it as the session's state snapshot.
+- **Skills list:** the 22 `skills` are built-ins and builtin plugins plus agent-config's model-invocable skills (`job-apply`, `job-search`). `pr-create`, `plan-create` and `review-diff` are user-invoked only, so they appear only in `slash_commands`. Builtin plugins loaded include `cc-plugin-telemetry`; review what the hub should disable.
+- The spike page's mode picker first needed a separate Set button, which made one test run in the wrong mode; it now applies on change and follows `init`.
 - `npm audit` reports 2 moderate findings in `@stablelib/ed25519` via `standardwebhooks`, which come from the SDK's dependency tree. The spike doesn't use webhook signing. Re-check when the SDK is pinned for Phase 2.
 
 ## Decision: token handling

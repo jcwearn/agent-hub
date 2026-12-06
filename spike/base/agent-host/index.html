@@ -22,10 +22,9 @@
   <textarea id="t" placeholder="Message (Ctrl/Cmd+Enter to send)"></textarea>
   <button type="submit">Send</button>
   <button type="button" id="stop">Interrupt</button>
-  <select id="mode">
+  <select id="mode" title="Permission mode: applies as soon as it changes">
     <option>default</option><option>plan</option><option>acceptEdits</option><option>auto</option>
   </select>
-  <button type="button" id="setmode">Set mode</button>
   <button type="button" id="cmds">/commands</button>
 </form>
 <script>
@@ -75,6 +74,7 @@ function onSdk(m) {
     }
     return;
   }
+  if (m.type === "system" && m.subtype === "init") modeSel.value = m.permissionMode;
   if (m.type === "system" && m.subtype === "init") return addRaw("init: model " + m.model + ", mode " + m.permissionMode + ", " + m.skills.length + " skills, " + m.slash_commands.length + " commands", m);
   if (m.type === "result") return add(m.is_error ? "err" : "meta", "result: " + m.subtype + " · turns " + m.num_turns + " · $" + (m.total_cost_usd ?? 0).toFixed(4));
   addRaw(m.type + (m.subtype ? "/" + m.subtype : ""), m);
@@ -116,7 +116,8 @@ const t = document.getElementById("t");
 document.getElementById("f").onsubmit = (e) => { e.preventDefault(); if (t.value.trim()) post("/message", { text: t.value }); t.value = ""; };
 t.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) document.getElementById("f").requestSubmit(); };
 document.getElementById("stop").onclick = () => post("/interrupt").then((r) => add("meta", "interrupt: " + JSON.stringify(r)));
-document.getElementById("setmode").onclick = () => post("/mode", { mode: document.getElementById("mode").value }).then((r) => add("meta", "mode: " + JSON.stringify(r)));
+const modeSel = document.getElementById("mode");
+modeSel.onchange = () => post("/mode", { mode: modeSel.value }).then((r) => add("meta", "mode set: " + modeSel.value + " " + JSON.stringify(r)));
 document.getElementById("cmds").onclick = () => fetch("/commands").then((r) => r.json()).then((r) => addRaw("commands (" + r.length + ")", r));
 </script>
 </body>

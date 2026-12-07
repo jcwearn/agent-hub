@@ -7,7 +7,7 @@
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
-| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.5 merged (#17–#22); G1 done; K1 merged (k3s-cluster #1314); 3.6 in review; then K2, R1 and the live checks |
+| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.6 merged (#17–#23), released as 0.13.0; G1 done; K1 merged (k3s-cluster #1314); K2 in review (k3s-cluster #1316); R1 script in review; then the live checks |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
@@ -569,3 +569,20 @@
   - Next: cut the release, then K2 (k3s-cluster): new image digests; `GITHUB_APP_ID=6104168`,
     `GITHUB_OWNER=jcwearn` and `GITHUB_APP_KEY_FILE`, with the `agent-hub-github` key mounted in
     the controller only; `SESSION_KUBE_VIEW=true`. Then R1, and the Phase 3 live checks.
+- 2026-12-07: 3.6 merged (#23). Each merged PR cut its own release, so Phase 3 shipped as 0.13.0:
+  - `ghcr.io/jcwearn/agent-hub:0.13.0@sha256:9de13cea…`
+  - `ghcr.io/jcwearn/agent-hub-session:0.13.0@sha256:5dd2d42e…`
+- 2026-12-07: K2 opened (k3s-cluster #1316).
+  - Both images go to 0.13.0, and the controller gets `GITHUB_APP_ID=6104168`,
+    `GITHUB_OWNER=jcwearn`, `GITHUB_APP_KEY_FILE=/var/run/github/private-key` (`agent-hub-github`,
+    mounted in the controller only, not in the Reloader list since the key is re-read) and
+    `SESSION_KUBE_VIEW=true`.
+  - Rate limits stay at the defaults. No network policy change: the controller's 443 egress
+    already reaches GitHub.
+- 2026-12-07: R1 script (`docs/plans/agent-hub/rulesets/`).
+  - Before it, none of the 9 public repos had rulesets or branch protection, and Renovate has no
+    automerge (PRs only).
+  - The owner chose a lighter ruleset for jackson-wearn and resume (deletion and non-fast-forward
+    only), because their workflows push to main. The other 7 also require a PR.
+  - Repository admins bypass. `apply.sh [--dry-run]` is idempotent and updates a ruleset by name.
+  - It hasn't been run yet: the owner runs it, or tells the agent to.

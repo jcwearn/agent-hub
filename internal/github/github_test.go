@@ -67,6 +67,8 @@ type fakeGitHub struct {
 	now      func() time.Time
 	installs int
 	repos    int
+	// extra serves anything else, with the installation token checked.
+	extra http.HandlerFunc
 
 	mu       sync.Mutex
 	requests []map[string]any
@@ -122,6 +124,8 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			repos = append(repos, Repo{FullName: fmt.Sprintf("octo/Repo-%d", i), DefaultBranch: "main", Private: i%2 == 0})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": f.repos, "repositories": repos})
+	case f.extra != nil && strings.HasPrefix(auth, "ghs_secret"):
+		f.extra(w, r)
 	default:
 		http.NotFound(w, r)
 	}

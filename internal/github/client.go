@@ -1,0 +1,158 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// Client is what the github-proxy needs from GitHub: narrowed tokens, the
+// registry, and the lookups behind its policy decisions. Each lookup mints
+// (or reuses) a read-only token of its own.
+type Client struct {
+	App      *App
+	Tokens   *Tokens
+	Registry *Registry
+}
+
+// Token returns a token for repos with the given access.
+func (c *Client) Token(ctx context.Context, repos []string, access Access) (string, error) {
+	return c.Tokens.For(ctx, repos, access)
+}
+
+// Lookup returns the registry entry for owner/name.
+func (c *Client) Lookup(fullName string) (Repo, bool) { return c.Registry.Lookup(fullName) }
+
+// Names returns every registry repo's full name.
+func (c *Client) Names() []string { return c.Registry.Names() }
+
+// IssueAuthor is the login of whoever opened issue or PR n in repo, as the
+// REST API spells it.
+func (c *Client) IssueAuthor(ctx context.Context, repo string, n int) (string, error) {
+	tok, err := c.Token(ctx, []string{repo}, Read)
+	if err != nil {
+		return "", err
+	}
+	var issue struct {
+		User struct {
+			Login string `json:"login"`
+		} `json:"user"`
+	}
+	if err := c.App.do(ctx, tok, http.MethodGet, "/repos/"+repo+"/issues/"+strconv.Itoa(n), nil, http.StatusOK, &issue); err != nil {
+		return "", err
+	}
+	if issue.User.Login == "" {
+		return "", errors.New("the issue has no author")
+	}
+	return issue.User.Login, nil
+}
+
+// NodeInfo is the repository a GraphQL node belongs to, and for issues and
+// PRs who opened them.
+type NodeInfo struct {
+	Repo   string
+	Author string
+}
+
+const nodeQuery = `query($id: ID!) { node(id: $id) { __typename
+  ... on Repository { nameWithOwner }
+  ... on RepositoryNode { repository { nameWithOwner } }
+  ... on Issue { author { __typename login } }
+  ... on PullRequest { author { __typename login } } } }`
+
+// Node resolves a GraphQL node id. An author that is a GitHub App's bot gets
+// the REST spelling, "name[bot]", so one comparison works for both APIs.
+func (c *Client) Node(ctx context.Context, id string) (NodeInfo, error) {
+	names := c.Names()
+	if len(names) == 0 {
+		return NodeInfo{}, errors.New("the registry is empty")
+	}
+	tok, err := c.Token(ctx, names, Read)
+	if err != nil {
+		return NodeInfo{}, err
+	}
+	var resp struct {
+		Data struct {
+			Node *struct {
+				Typename      string `json:"__typename"`
+				NameWithOwner string `json:"nameWithOwner"`
+				Repository    *struct {
+					NameWithOwner string `json:"nameWithOwner"`
+				} `json:"repository"`
+				Author *struct {
+					Typename string `json:"__typename"`
+					Login    string `json:"login"`
+				} `json:"author"`
+			} `json:"node"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	body := map[string]any{"query": nodeQuery, "variables": map[string]any{"id": id}}
+	if err := c.App.do(ctx, tok, http.MethodPost, "/graphql", body, http.StatusOK, &resp); err != nil {
+		return NodeInfo{}, err
+	}
+	if len(resp.Errors) > 0 {
+		return NodeInfo{}, fmt.Errorf("GitHub: %s", resp.Errors[0].Message)
+	}
+	n := resp.Data.Node
+	if n == nil {
+		return NodeInfo{}, errors.New("no such node")
+	}
+	var info NodeInfo
+	switch {
+	case n.Typename == "Repository":
+		info.Repo = n.NameWithOwner
+	case n.Repository != nil:
+		info.Repo = n.Repository.NameWithOwner
+	}
+	if n.Author != nil {
+		info.Author = n.Author.Login
+		if n.Author.Typename == "Bot" && !strings.HasSuffix(info.Author, "[bot]") {
+			info.Author += "[bot]"
+		}
+	}
+	return info, nil
+}
+
+// RefSHA is the commit ref (refs/heads/...) points at in repo, or "" if it
+// does not exist.
+func (c *Client) RefSHA(ctx context.Context, repo, ref string) (string, error) {
+	name, ok := strings.CutPrefix(ref, "refs/")
+	if !ok {
+		return "", fmt.Errorf("%q is not a full ref name", ref)
+	}
+	tok, err := c.Token(ctx, []string{repo}, Read)
+	if err != nil {
+		return "", err
+	}
+	segs := strings.Split(name, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	var out struct {
+		Ref    string `json:"ref"`
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	err = c.App.do(ctx, tok, http.MethodGet, "/repos/"+repo+"/git/ref/"+strings.Join(segs, "/"), nil, http.StatusOK, &out)
+	var se *StatusError
+	if errors.As(err, &se) && se.Code == http.StatusNotFound {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	// The single-ref endpoint answers a prefix with a list; only an exact
+	// match counts.
+	if out.Ref != ref {
+		return "", nil
+	}
+	return out.Object.SHA, nil
+}

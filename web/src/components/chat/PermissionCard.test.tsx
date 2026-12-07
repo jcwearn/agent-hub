@@ -24,7 +24,7 @@ describe('PermissionCard', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/threads/7/permissions/req-1', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: '{"allow":false,"message":""}',
+      body: '{"allow":false}',
     })
     // Until the decision comes back on the event stream, no second answer.
     expect((screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement).disabled).toBe(true)
@@ -41,6 +41,38 @@ describe('PermissionCard', () => {
     expect((screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement).disabled).toBe(
       false,
     )
+  })
+
+  it("offers don't ask again only with allow suggestions, and sends remember", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { rerender } = render(<PermissionCard threadId={7} item={request} />)
+    expect(screen.queryByRole('button', { name: "Allow, don't ask again" })).toBeNull()
+
+    rerender(
+      <PermissionCard
+        threadId={7}
+        item={{
+          ...request,
+          suggestions: [
+            {
+              type: 'addRules',
+              behavior: 'allow',
+              rules: [{ toolName: 'Bash', ruleContent: 'make deploy:*' }],
+              destination: 'localSettings',
+            },
+            { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+          ],
+        }}
+      />,
+    )
+    expect(
+      screen.getByText(/allows Bash\(make deploy:\*\) for the rest of this session/),
+    ).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: "Allow, don't ask again" }))
+    expect((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1]).toMatchObject({
+      body: '{"allow":true,"remember":true}',
+    })
   })
 
   it('closes once decided or expired', () => {

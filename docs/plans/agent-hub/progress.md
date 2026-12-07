@@ -675,3 +675,29 @@
     the three, extras on a deny, or more than 4 answers get 422. The `permission_decision`
     event records all of it.
   - Next: 4.2 (plan card, question card, mode picker).
+- 2026-12-07: 4.2 (plan card, question card, mode picker) in review.
+  - The transcript picks the card by tool: `ExitPlanMode` → `PlanCard`, `AskUserQuestion` →
+    `QuestionCard`, anything else → `PermissionCard`. All three share `useDecision`, which
+    keeps a card disabled until the decision comes back on the event stream.
+  - `PlanCard`:
+    - The plan comes from the tool input's `plan`, or else names `planFilePath`. The real input
+      is checked at K1.
+    - **Approve and auto-accept edits** (→ `acceptEdits`), **Approve** (→ `default`), and
+      **Keep planning** with a feedback box.
+    - While a plan is open, the composer says "Reply to keep planning…", and what's typed is
+      sent as Keep planning with that text instead of as a new message.
+  - `QuestionCard`:
+    - Radios or checkboxes per question, an "Other" box, and the selected option's `preview`.
+    - Answers are keyed by question text, with multi-select labels joined by ", " as Claude
+      Code does.
+    - "Reply in chat instead" declines, telling the model to wait for the user's message.
+  - `PermissionCard`: **Allow, don't ask again** appears only when the request has allow-rule
+    suggestions, and the card lists those rules.
+  - `SessionBar`: a permission-mode picker (Ask before edits, Accept edits, Plan mode). It shows
+    the mode the session last reported (`init`, `status`, `agent_state`), else the thread's
+    stored mode.
+  - `Prose` moved to its own file, so the cards can render markdown without a circular import,
+    and the cards' input helpers live in `cards.ts` (the lint rule keeps component files to
+    components).
+  - Not yet checked by eye at 390px. That happens at K1 against the live session.
+  - Next: 4.3 (approval cards for GitHub actions).

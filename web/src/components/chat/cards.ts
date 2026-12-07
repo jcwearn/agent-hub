@@ -1,0 +1,82 @@
+// What the permission-style cards read from a request's input, kept apart
+// from the components so they can be tested on their own.
+
+/** The rules "don't ask again" would add, as Claude Code writes them, e.g.
+ * Bash(npm test:*). Only allow rules count: the host applies nothing else. */
+export function rememberedRules(suggestions: unknown[] | undefined): string[] {
+  const rules: string[] = []
+  for (const raw of suggestions ?? []) {
+    const s = raw as { type?: string; behavior?: string; rules?: unknown }
+    if ((s.type !== 'addRules' && s.type !== 'replaceRules') || s.behavior !== 'allow') continue
+    if (!Array.isArray(s.rules)) continue
+    for (const r of s.rules as { toolName?: unknown; ruleContent?: unknown }[]) {
+      if (typeof r.toolName !== 'string') continue
+      rules.push(typeof r.ruleContent === 'string' ? `${r.toolName}(${r.ruleContent})` : r.toolName)
+    }
+  }
+  return rules
+}
+
+/** The plan ExitPlanMode presents, as its input carries it. */
+export function planText(input: Record<string, unknown>): string {
+  if (typeof input.plan === 'string' && input.plan.trim()) return input.plan
+  if (typeof input.planFilePath === 'string') return `The plan is in \`${input.planFilePath}\`.`
+  return 'The agent finished planning.'
+}
+
+interface Option {
+  label: string
+  description?: string
+  preview?: string
+}
+
+export interface Question {
+  question: string
+  header?: string
+  options: Option[]
+  multiSelect?: boolean
+}
+
+/** AskUserQuestion's questions, skipping anything malformed. */
+export function questionsOf(input: Record<string, unknown>): Question[] {
+  if (!Array.isArray(input.questions)) return []
+  return input.questions.flatMap((raw): Question[] => {
+    const q = raw as Record<string, unknown>
+    if (typeof q.question !== 'string') return []
+    const options = Array.isArray(q.options)
+      ? (q.options as Record<string, unknown>[])
+          .filter((o) => typeof o.label === 'string')
+          .map((o) => ({
+            label: o.label as string,
+            description: typeof o.description === 'string' ? o.description : undefined,
+            preview: typeof o.preview === 'string' ? o.preview : undefined,
+          }))
+      : []
+    return [
+      {
+        question: q.question,
+        header: typeof q.header === 'string' ? q.header : undefined,
+        options,
+        multiSelect: q.multiSelect === true,
+      },
+    ]
+  })
+}
+
+/** Stands for the "Other" choice in a question's selection. */
+export const OTHER = '\u0000other'
+
+export interface Answer {
+  picked: string[]
+  other: string
+}
+
+/** The answer to one question, as Claude Code sends it: the chosen labels,
+ * comma-separated, with "Other" replaced by what was typed. Empty if
+ * unanswered. */
+export function answerText(a: Answer): string {
+  return a.picked
+    .map((p) => (p === OTHER ? a.other.trim() : p))
+    .filter(Boolean)
+    .join(', ')
+}

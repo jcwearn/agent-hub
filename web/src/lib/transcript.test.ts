@@ -158,6 +158,41 @@ describe('transcript', () => {
     expect(t.items[0]).not.toHaveProperty('expired')
   })
 
+  it('records what a decision carried, and the mode the session reports', () => {
+    seq = 0
+    let t = fold(
+      ev('sdk', { type: 'system', subtype: 'init', permissionMode: 'plan' }),
+      ev('permission_request', {
+        id: 'q',
+        toolName: 'AskUserQuestion',
+        input: {},
+        suggestions: [{ type: 'addRules' }],
+      }),
+      ev('permission_decision', {
+        id: 'q',
+        allow: true,
+        by: 'me',
+        answers: { 'Which?': 'a' },
+        mode: 'acceptEdits',
+        remember: true,
+      }),
+    )
+    expect(t.mode).toBe('plan')
+    expect(t.items[0]).toMatchObject({
+      suggestions: [{ type: 'addRules' }],
+      decision: { allow: true, answers: { 'Which?': 'a' }, mode: 'acceptEdits', remember: true },
+    })
+    t = reduce(t, ev('agent_state', { turn: 'running', tasks: [], mode: 'acceptEdits' }))
+    expect(t.mode).toBe('acceptEdits')
+    t = reduce(t, ev('agent_state', { turn: 'idle', tasks: [] }))
+    expect(t.mode).toBe('acceptEdits')
+    t = reduce(
+      t,
+      ev('sdk', { type: 'system', subtype: 'status', status: null, permissionMode: 'default' }),
+    )
+    expect(t.mode).toBe('default')
+  })
+
   it('shows a policy refusal as a notice', () => {
     seq = 0
     const t = fold(

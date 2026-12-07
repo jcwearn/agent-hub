@@ -1,28 +1,10 @@
-import type { ComponentProps } from 'react'
-import Markdown, { type Components } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { Bot, CircleAlert } from 'lucide-react'
 import type { Item } from '@/lib/transcript'
 import { PermissionCard } from './PermissionCard'
+import { PlanCard } from './PlanCard'
+import { Prose } from './Prose'
+import { QuestionCard } from './QuestionCard'
 import { ToolCard } from './ToolCard'
-
-/** Model output as GitHub-flavoured markdown. Raw HTML is not rendered, and
- * links open outside the app. */
-export function Prose({ text }: { text: string }) {
-  return (
-    <div className="prose-chat">
-      <Markdown remarkPlugins={[remarkGfm]} components={components}>
-        {text}
-      </Markdown>
-    </div>
-  )
-}
-
-function Link({ node: _node, ...props }: ComponentProps<'a'> & { node?: unknown }) {
-  return <a {...props} target="_blank" rel="noopener noreferrer" />
-}
-
-const components: Components = { a: Link }
 
 export function MessageList({
   threadId,
@@ -84,7 +66,14 @@ function Entry({ threadId, item }: { threadId: number; item: Item }) {
     case 'tool':
       return <ToolCard name={item.name} input={item.input} result={item.result} />
     case 'permission':
-      return <PermissionCard threadId={threadId} item={item} />
+      switch (item.toolName) {
+        case 'ExitPlanMode':
+          return <PlanCard threadId={threadId} item={item} />
+        case 'AskUserQuestion':
+          return <QuestionCard threadId={threadId} item={item} />
+        default:
+          return <PermissionCard threadId={threadId} item={item} />
+      }
     case 'turn':
       return (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">

@@ -13,11 +13,14 @@ const touch = () =>
  */
 export function Composer({
   busy,
+  planOpen = false,
   onSend,
   onInterrupt,
 }: {
   /** A turn is running. */
   busy: boolean
+  /** A plan waits for approval: what is sent is feedback on it. */
+  planOpen?: boolean
   onSend: (text: string) => Promise<void>
   onInterrupt: () => Promise<void>
 }) {
@@ -67,7 +70,13 @@ export function Composer({
       <textarea
         aria-label="Message"
         className="block max-h-60 min-h-20 w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-base focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:text-sm"
-        placeholder={busy ? 'Queue a message for the agent…' : 'Message the agent…'}
+        placeholder={
+          planOpen
+            ? 'Reply to keep planning…'
+            : busy
+              ? 'Queue a message for the agent…'
+              : 'Message the agent…'
+        }
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
@@ -79,14 +88,14 @@ export function Composer({
             Interrupt
           </Button>
         )}
-        {busy && (
+        {busy && !planOpen && (
           <Button variant="secondary" size="sm" disabled={!ready} onClick={() => run(true)}>
             Interrupt and send
           </Button>
         )}
         <Button size="sm" disabled={!ready} onClick={() => run(false)}>
           <SendHorizontal />
-          {busy ? 'Queue' : 'Send'}
+          {planOpen ? 'Keep planning' : busy ? 'Queue' : 'Send'}
         </Button>
       </div>
     </div>

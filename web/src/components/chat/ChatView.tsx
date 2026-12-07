@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
-import { interrupt, sendMessage, setModel, stopSession, stopTask, type Thread } from '@/lib/api'
+import {
+  decidePermission,
+  interrupt,
+  sendMessage,
+  setMode,
+  setModel,
+  stopSession,
+  stopTask,
+  type Mode,
+  type Thread,
+} from '@/lib/api'
 import { useThreadEvents } from '@/lib/events'
 import { Composer } from './Composer'
 import { MessageList } from './MessageList'
@@ -32,15 +42,27 @@ export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: T
   }, [])
 
   const id = thread.id
+  // A plan waiting for approval takes a reply as feedback, as Claude Code
+  // does: the plan card's "Keep planning" with this text.
+  const openPlan = transcript.items.findLast(
+    (it) =>
+      it.kind === 'permission' && it.toolName === 'ExitPlanMode' && !it.decision && !it.expired,
+  )
+  const openPlanId = openPlan?.kind === 'permission' ? openPlan.id : null
   const onSend = useCallback(
     async (text: string) => {
       following.current = true
-      await sendMessage(id, crypto.randomUUID(), text)
+      if (openPlanId) await decidePermission(id, openPlanId, { allow: false, message: text })
+      else await sendMessage(id, crypto.randomUUID(), text)
     },
-    [id],
+    [id, openPlanId],
   )
   const onModel = useCallback(
     async (model: string) => onThread(await setModel(id, model || null)),
+    [id, onThread],
+  )
+  const onMode = useCallback(
+    async (mode: Mode) => onThread(await setMode(id, mode)),
     [id, onThread],
   )
 
@@ -50,8 +72,10 @@ export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: T
         session={transcript.session}
         reason={transcript.sessionReason}
         model={thread.model ?? ''}
+        mode={transcript.mode || thread.mode}
         rateLimits={transcript.rateLimits}
         onModel={onModel}
+        onMode={onMode}
         onStop={() => stopSession(id)}
       />
       {!connected && transcript.lastSeq > 0 && (
@@ -71,6 +95,7 @@ export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: T
       <TasksPanel tasks={transcript.tasks} onStop={(taskId) => stopTask(id, taskId)} />
       <Composer
         busy={transcript.turnId !== null}
+        planOpen={openPlanId !== null}
         onSend={onSend}
         onInterrupt={() => interrupt(id)}
       />

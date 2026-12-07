@@ -1,2 +1,42 @@
 # agent-hub
-Self-hosted workbench for running Claude Code sessions against my repos
+
+Self-hosted workbench for running Claude Code sessions against my repos.
+
+The plan and its progress are in [`docs/plans/agent-hub/`](docs/plans/agent-hub/plan.md).
+
+## Layout
+
+| Path              | What                                                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- |
+| `cmd/agent-hub`   | The one binary: `controller` (HTTP server) and `migrate` (schema, run as an init container)                   |
+| `internal/store`  | Postgres access and embedded migrations                                                                       |
+| `internal/server` | JSON API, auth middleware, SPA serving                                                                        |
+| `web/`            | The SPA (Vite, React, Tailwind, shadcn). `npm run build` writes `web/dist`, which is embedded into the binary |
+| `spike/`          | Phase 0's throwaway experiment, kept as it ran                                                                |
+
+## Developing
+
+```sh
+npm install
+export DB_HOST=127.0.0.1:5432 DB_NAME=agenthub DB_USER=postgres DB_PASSWORD=... DB_SSLMODE=disable
+go run ./cmd/agent-hub migrate
+make run       # controller on :8080, authentication off
+npm run dev    # SPA on :5173 with hot reload, proxying /api to :8080
+```
+
+`make test` and `make lint` run both halves. The Go store tests start their own Postgres
+through embedded-postgres; set `AGENT_HUB_TEST_DATABASE_URL` to use an existing one instead.
+
+## Authentication
+
+The controller trusts one header, set by the authenticating proxy in front of it (Envoy with
+Pocket ID in the cluster), and admits only the users listed:
+
+| Variable           | Meaning                                                    |
+| ------------------ | ---------------------------------------------------------- |
+| `AUTH_HEADER`      | The header naming the signed-in user, e.g. `X-Auth-Email`  |
+| `ALLOWED_USERS`    | Comma-separated users admitted, matched case-insensitively |
+| `INSECURE_NO_AUTH` | `true` turns authentication off. Local development only    |
+
+With neither an allowlist nor `INSECURE_NO_AUTH=true`, every request but the health checks is
+refused.

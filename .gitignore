@@ -1,0 +1,22 @@
+# Build output. web/dist/.gitkeep stays, so the Go embed compiles before
+# `npm run build` has run.
+/bin/
+/web/dist/*
+!/web/dist/.gitkeep
+
+# Dependencies
+node_modules/
+
+# Local overrides
+.env
+*.local
+
+# Editor and OS noise
+.DS_Store
+.idea/
+.vscode/
+
+# Coverage
+*.out
+coverage.html
+coverage/

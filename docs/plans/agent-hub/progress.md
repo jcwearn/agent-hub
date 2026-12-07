@@ -5,7 +5,7 @@
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
-| 1. Skeleton and deploy | In Progress | 2026-12-07 | truenas-infra #51 (sandbox dataset) open |
+| 1. Skeleton and deploy | In Progress | 2026-12-07 | Dataset (truenas-infra #51) and StorageClass (k3s-cluster #1310) live; skeleton PR open; `apps/agent-hub` next |
 | 2. Session runtime and chat | Not Started | — | — |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
@@ -43,3 +43,13 @@
   `safe.directory '*'` instead. The plan was corrected to match. Next: once #51 is merged and applied,
   the k3s-cluster PR (StorageClass `truenas-nfs-sandbox`, then `apps/agent-hub` via `/add-app`), and
   the agent-hub skeleton (Go controller, SPA, migrations, CI).
+- 2026-12-07: truenas-infra #51 merged and applied (dataset, NFS share, hourly snapshot task; re-plan
+  clean). k3s-cluster #1310 merged: `truenas-nfs-sandbox` is live and its `subDir` rendered intact.
+  Skeleton PR: Go controller (`controller`, `migrate`), `threads` migration, JSON API
+  (`/api/me`, `/api/threads` list/create/get/rename), header-allowlist auth that fails closed
+  (`AUTH_HEADER`, `ALLOWED_USERS`, or `INSECURE_NO_AUTH=true`), CrossOriginProtection and a strict CSP,
+  SPA embedded from `web/dist`. SPA: Vite/React/Tailwind/shadcn in `web/`, with `package.json` at the
+  root for the shared node-ci workflow. CI: go-ci, node-ci, image build, labelled release. No codegen
+  workflow, because there is no templ. Image `ghcr.io/jcwearn/agent-hub` is distroless, about 13 MB.
+  Next: merge with `release:minor` to cut 0.1.0, then the k3s-cluster `apps/agent-hub` PR pinning
+  that digest, plus the Renovate `repositories` entry.

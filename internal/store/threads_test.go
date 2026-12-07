@@ -149,3 +149,28 @@ func TestRenameThread(t *testing.T) {
 		t.Errorf("Thread missing: err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestSetThreadModel(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	th := newThread(t, s)
+	if th.Model != "" {
+		t.Errorf("new thread model = %q, want default", th.Model)
+	}
+
+	got, err := s.SetThreadModel(ctx, th.ID, " claude-opus-5-5 ")
+	if err != nil || got.Model != "claude-opus-5-5" {
+		t.Errorf("SetThreadModel = %+v, %v", got, err)
+	}
+	if got, err := s.SetThreadModel(ctx, th.ID, ""); err != nil || got.Model != "" {
+		t.Errorf("reset to default = %+v, %v", got, err)
+	}
+	for _, bad := range []string{"two words", strings.Repeat("m", MaxModelLen+1)} {
+		if _, err := s.SetThreadModel(ctx, th.ID, bad); !errors.Is(err, ErrInvalidModel) {
+			t.Errorf("model %q: err = %v, want ErrInvalidModel", bad, err)
+		}
+	}
+	if _, err := s.SetThreadModel(ctx, 999999, "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing thread: err = %v, want ErrNotFound", err)
+	}
+}

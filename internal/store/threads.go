@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -16,26 +17,34 @@ var ErrNotFound = errors.New("not found")
 // ErrInvalidTitle is returned for a title that is blank or too long.
 var ErrInvalidTitle = errors.New("title must be 1 to 200 characters")
 
+// ErrInvalidModel is returned for a model name that is too long or has spaces.
+var ErrInvalidModel = errors.New("model must be at most 100 characters, with no spaces")
+
+// MaxModelLen is the longest model name the schema accepts.
+const MaxModelLen = 100
+
 // MaxTitleLen is the longest title, in characters, the schema accepts.
 const MaxTitleLen = 200
 
 // DefaultTitle names a thread created without one.
 const DefaultTitle = "New thread"
 
-// Thread is one conversation.
+// Thread is one conversation. Model is the model pinned from the picker,
+// empty for agent-config's default.
 type Thread struct {
 	ID        int64     `json:"id"`
 	Title     string    `json:"title"`
+	Model     string    `json:"model,omitempty"`
 	CreatedBy string    `json:"createdBy"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-const threadColumns = `id, title, created_by, created_at, updated_at`
+const threadColumns = `id, title, coalesce(model, ''), created_by, created_at, updated_at`
 
 func scanThread(row pgx.Row) (Thread, error) {
 	var t Thread
-	err := row.Scan(&t.ID, &t.Title, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt)
+	err := row.Scan(&t.ID, &t.Title, &t.Model, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -97,4 +106,15 @@ func (s *Store) RenameThread(ctx context.Context, id int64, title string) (Threa
 	}
 	return scanThread(s.pool.QueryRow(ctx,
 		`UPDATE threads SET title = $2 WHERE id = $1 RETURNING `+threadColumns, id, title))
+}
+
+// SetThreadModel pins the thread's model; "" returns it to agent-config's
+// default. Which names are valid is the SDK's call, not the store's.
+func (s *Store) SetThreadModel(ctx context.Context, id int64, model string) (Thread, error) {
+	model = strings.TrimSpace(model)
+	if utf8.RuneCountInString(model) > MaxModelLen || strings.ContainsFunc(model, unicode.IsSpace) {
+		return Thread{}, ErrInvalidModel
+	}
+	return scanThread(s.pool.QueryRow(ctx,
+		`UPDATE threads SET model = nullif($2, '') WHERE id = $1 RETURNING `+threadColumns, id, model))
 }

@@ -6,7 +6,7 @@
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
-| 2. Session runtime and chat | In Progress | 2026-12-07 | Broken into steps 2.0–2.6 (agent-hub) and K1–K2 (k3s-cluster) in plan.md; 2.0 (this breakdown) in review |
+| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 merged (#8); 2.1 schema and store in review |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
@@ -89,3 +89,16 @@
 
   Before K2: create the GitHub App (its name and noreply address go in `GIT_BOT_*`) and the
   Bitwarden value for K1. Next: 2.1 (schema and store) once this docs PR merges.
+- 2026-12-07: 2.1 (schema and store). Three schema choices differ from the plan:
+  - `threads` gets no `status` column. A thread's state comes from its live session and running
+    turn, so a stored copy could only drift from them.
+  - There is no PVC column. The PVC is named from the thread id, and garbage collection keys on
+    `threads.updated_at`, which every event bumps.
+  - `threads.last_seq` hands out event numbers. Bumping it locks the thread's row, so events
+    commit in order and a reader never sees seq n+1 before n.
+
+  User messages and their delivery or failure are transcript events (`user_message`,
+  `message_delivered`, `message_failed`), written in the same transaction as the change. Session
+  rows hold only the sha256 of the token: a CHECK enforces 32 bytes, and the hash is cleared when
+  the session ends, which revokes it. `audit_events` refuses UPDATE, DELETE and TRUNCATE.
+  Next: 2.2 (agent-host and the session image).

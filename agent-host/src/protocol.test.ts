@@ -24,7 +24,7 @@ const exemplars: Record<UpFrame['type'], UpFrame> = {
   hello: { type: 'hello', resumeId: null, sdkVersion: '' },
   sdk: { type: 'sdk', seq: 0, message: { type: 'system' } as never },
   delta: { type: 'delta', message: { type: 'stream_event' } as never },
-  state: { type: 'state', seq: 0, turn: 'idle', tasks: [] },
+  state: { type: 'state', seq: 0, turn: 'idle', tasks: [], mode: '' },
   delivered: { type: 'delivered', seq: 0, messageId: 0 },
   permission_request: {
     type: 'permission_request',
@@ -34,6 +34,7 @@ const exemplars: Record<UpFrame['type'], UpFrame> = {
     input: {},
     title: '',
     reason: '',
+    suggestions: [],
   },
   policy_denied: { type: 'policy_denied', seq: 0, toolName: '', input: {}, rule: '', reason: '' },
   error: { type: 'error', seq: 0, message: '' },

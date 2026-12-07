@@ -84,7 +84,7 @@ test("a user frame reaches the SDK's prompt stream and is reported delivered", a
   })
   assert.deepEqual(sent, [
     { type: 'delivered', messageId: 7 },
-    { type: 'state', turn: 'running', tasks: [] },
+    { type: 'state', turn: 'running', tasks: [], mode: 'default' },
   ])
   fake.end()
   await done
@@ -196,7 +196,7 @@ test('turn state follows the SDK once it reports it, and tasks follow background
   fake.emit({ type: 'result', subtype: 'success' })
   await tick()
   // Without session_state_changed, a result ends the turn.
-  assert.deepEqual(states().at(-1), { type: 'state', turn: 'idle', tasks: [] })
+  assert.deepEqual(states().at(-1), { type: 'state', turn: 'idle', tasks: [], mode: 'default' })
 
   fake.emit(
     { type: 'system', subtype: 'session_state_changed', state: 'running' },
@@ -212,13 +212,18 @@ test('turn state follows the SDK once it reports it, and tasks follow background
   )
   await tick()
   // Once the SDK reports state, a result alone no longer means idle.
-  assert.deepEqual(states().at(-1), { type: 'state', turn: 'running', tasks: ['t1'] })
+  assert.deepEqual(states().at(-1), {
+    type: 'state',
+    turn: 'running',
+    tasks: ['t1'],
+    mode: 'default',
+  })
 
   fake.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
   fake.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
   fake.end()
   await done
-  assert.deepEqual(states().at(-1), { type: 'state', turn: 'idle', tasks: ['t1'] })
+  assert.deepEqual(states().at(-1), { type: 'state', turn: 'idle', tasks: ['t1'], mode: 'default' })
   assert.equal(
     states().filter((s) => s.type === 'state' && s.turn === 'idle').length,
     2,
@@ -277,4 +282,116 @@ test('control frames call the SDK', async () => {
     'setPermissionMode plan',
   ])
   fake.end()
+})
+
+test('AskUserQuestion answers reach updatedInput, keyed by question text', async () => {
+  const { fake, host, sent } = harness()
+  const input = { questions: [{ question: 'Which library?', header: 'Lib', options: [] }] }
+  const pending = fake.canUseTool('AskUserQuestion', input, {
+    signal: new AbortController().signal,
+    toolUseID: 'q1',
+  } as never)
+  const req = sent.find((f) => f.type === 'permission_request') as { id: string }
+  await host.handle({
+    type: 'permission_decision',
+    id: req.id,
+    allow: true,
+    answers: { 'Which library?': 'date-fns' },
+  })
+  assert.deepEqual(await pending, {
+    behavior: 'allow',
+    updatedInput: { ...input, answers: { 'Which library?': 'date-fns' } },
+  })
+  fake.end()
+})
+
+test('approving with a mode switches the mode before the tool runs, and reports it', async () => {
+  const { fake, host, sent } = harness()
+  const pending = fake.canUseTool('ExitPlanMode', { plan: '# Plan' }, {
+    signal: new AbortController().signal,
+    toolUseID: 'p1',
+  } as never)
+  const req = sent.find((f) => f.type === 'permission_request') as { id: string }
+  await host.handle({ type: 'permission_decision', id: req.id, allow: true, mode: 'acceptEdits' })
+  assert.deepEqual(await pending, { behavior: 'allow', updatedInput: { plan: '# Plan' } })
+  assert.deepEqual(fake.calls, ['setPermissionMode acceptEdits'])
+  assert.deepEqual(sent.at(-1), { type: 'state', turn: 'idle', tasks: [], mode: 'acceptEdits' })
+  fake.end()
+})
+
+test('keep planning: a deny carries the feedback to the model', async () => {
+  const { fake, host, sent } = harness()
+  const pending = fake.canUseTool('ExitPlanMode', { plan: '# Plan' }, {
+    signal: new AbortController().signal,
+    toolUseID: 'p2',
+  } as never)
+  const req = sent.find((f) => f.type === 'permission_request') as { id: string }
+  await host.handle({
+    type: 'permission_decision',
+    id: req.id,
+    allow: false,
+    message: 'Split step 2',
+  })
+  assert.deepEqual(await pending, { behavior: 'deny', message: 'Split step 2' })
+  assert.deepEqual(fake.calls, [])
+  fake.end()
+})
+
+test('remembered suggestions become session-only allow rules', async () => {
+  const { fake, host, sent } = harness()
+  const suggestions = [
+    {
+      type: 'addRules',
+      rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }],
+      behavior: 'allow',
+      destination: 'localSettings',
+    },
+    { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+    { type: 'addDirectories', directories: ['/'], destination: 'session' },
+    { type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'deny', destination: 'session' },
+  ]
+  const opts = { signal: new AbortController().signal, toolUseID: 'r1', suggestions } as never
+  const first = fake.canUseTool('Bash', { command: 'npm test' }, opts)
+  const req = sent.find((f) => f.type === 'permission_request') as {
+    id: string
+    suggestions: unknown[]
+  }
+  assert.deepEqual(req.suggestions, suggestions, 'the card sees every suggestion')
+  await host.handle({ type: 'permission_decision', id: req.id, allow: true, remember: true })
+  assert.deepEqual(await first, {
+    behavior: 'allow',
+    updatedInput: { command: 'npm test' },
+    updatedPermissions: [
+      {
+        type: 'addRules',
+        rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }],
+        behavior: 'allow',
+        destination: 'session',
+      },
+    ],
+  })
+
+  // Without remember, suggestions are not applied.
+  const second = fake.canUseTool('Bash', { command: 'npm test' }, opts)
+  const req2 = sent.filter((f) => f.type === 'permission_request').at(-1) as { id: string }
+  await host.handle({ type: 'permission_decision', id: req2.id, allow: true })
+  assert.equal(((await second) as { updatedPermissions?: unknown }).updatedPermissions, undefined)
+  fake.end()
+})
+
+test('the mode is reported from init, status messages and set_mode, once per change', async () => {
+  const { fake, host, sent, done } = harness()
+  const modes = () =>
+    sent.filter((f) => f.type === 'state').map((f) => (f as { mode: string }).mode)
+  fake.emit(
+    { type: 'system', subtype: 'init', session_id: 's', permissionMode: 'plan' },
+    { type: 'system', subtype: 'status', status: null, permissionMode: 'plan' },
+    { type: 'system', subtype: 'status', status: 'requesting' },
+    { type: 'system', subtype: 'status', status: null, permissionMode: 'default' },
+  )
+  await tick()
+  await host.handle({ type: 'set_mode', mode: 'acceptEdits' })
+  fake.end()
+  await done
+  assert.deepEqual(modes(), ['plan', 'default', 'acceptEdits'])
 })

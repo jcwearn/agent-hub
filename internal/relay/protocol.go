@@ -27,6 +27,11 @@ type up struct {
 	Title      string          `json:"title"`
 	Reason     string          `json:"reason"`
 	Rule       string          `json:"rule"`
+	// Mode is the SDK's permission mode, on state frames. Hosts before
+	// Phase 4 send none.
+	Mode string `json:"mode"`
+	// Suggestions are the SDK's suggested rules on a permission request.
+	Suggestions json.RawMessage `json:"suggestions"`
 }
 
 // parseUp decodes and checks a frame from agent-host.
@@ -48,7 +53,7 @@ func parseUp(raw []byte) (up, error) {
 	case "delivered":
 		ok = f.Seq > 0 && f.MessageID > 0
 	case "permission_request":
-		ok = f.Seq > 0 && f.ID != "" && f.ToolName != "" && isObject(f.Input)
+		ok = f.Seq > 0 && f.ID != "" && f.ToolName != "" && isObject(f.Input) && (f.Suggestions == nil || isArray(f.Suggestions))
 	case "policy_denied":
 		ok = f.Seq > 0 && f.ToolName != "" && f.Rule != "" && isObject(f.Input)
 	case "error":
@@ -66,6 +71,11 @@ func parseUp(raw []byte) (up, error) {
 func isObject(raw json.RawMessage) bool {
 	var m map[string]json.RawMessage
 	return json.Unmarshal(raw, &m) == nil && m != nil
+}
+
+func isArray(raw json.RawMessage) bool {
+	var a []json.RawMessage
+	return json.Unmarshal(raw, &a) == nil && a != nil
 }
 
 // errorText is an error frame's message.
@@ -108,9 +118,17 @@ type setModelFrame struct {
 	Model *string `json:"model"`
 }
 
+type setModeFrame struct {
+	Type string `json:"type"`
+	Mode string `json:"mode"`
+}
+
 type permissionDecisionFrame struct {
-	Type    string `json:"type"`
-	ID      string `json:"id"`
-	Allow   bool   `json:"allow"`
-	Message string `json:"message,omitempty"`
+	Type     string            `json:"type"`
+	ID       string            `json:"id"`
+	Allow    bool              `json:"allow"`
+	Message  string            `json:"message,omitempty"`
+	Answers  map[string]string `json:"answers,omitempty"`
+	Mode     string            `json:"mode,omitempty"`
+	Remember bool              `json:"remember,omitempty"`
 }

@@ -9,7 +9,7 @@ import (
 
 func TestPodSpec(t *testing.T) {
 	cfg := testConfig()
-	p := buildPod(cfg, 4, 9, "session-4-abcdef", "claude-opus-5-5")
+	p := buildPod(cfg, 4, 9, "session-4-abcdef", "claude-opus-5-5", "plan")
 	spec := p.Spec
 
 	if p.Labels[LabelApp] != AppValue || p.Labels[LabelThread] != "4" || p.Labels[LabelSession] != "9" {
@@ -65,6 +65,7 @@ func TestPodSpec(t *testing.T) {
 		"GIT_BOT_NAME":       cfg.GitBotName,
 		"GIT_BOT_EMAIL":      cfg.GitBotEmail,
 		"MODEL":              "claude-opus-5-5",
+		"START_MODE":         "plan",
 	}
 	for k, v := range want {
 		if env[k].Value != v {
@@ -77,8 +78,8 @@ func TestPodSpec(t *testing.T) {
 	if _, ok := env["MODEL"]; !ok {
 		t.Error("MODEL missing")
 	}
-	if m := buildPod(cfg, 4, 9, "x", ""); len(m.Spec.Containers[0].Env) != len(c.Env)-1 {
-		t.Error("an empty model still sets MODEL")
+	if m := buildPod(cfg, 4, 9, "x", "", ""); len(m.Spec.Containers[0].Env) != len(c.Env)-2 {
+		t.Error("an empty model or mode still sets MODEL or START_MODE")
 	}
 
 	mounts := map[string]string{}
@@ -97,7 +98,7 @@ func TestGitHubWiring(t *testing.T) {
 	cfg := testConfig()
 	cfg.GitHubOwner = "octo-cat"
 	env := map[string]string{}
-	for _, e := range buildPod(cfg, 4, 9, "x", "").Spec.Containers[0].Env {
+	for _, e := range buildPod(cfg, 4, 9, "x", "", "").Spec.Containers[0].Env {
 		env[e.Name] = e.Value
 	}
 	if env["GITHUB_PROXY_URL"] != "http://agent-hub.agent-hub.svc:8081/github" || env["GITHUB_OWNER"] != "octo-cat" {
@@ -108,7 +109,7 @@ func TestGitHubWiring(t *testing.T) {
 func TestKubeViewMountsTheToken(t *testing.T) {
 	cfg := testConfig()
 	cfg.KubeView = true
-	p := buildPod(cfg, 4, 9, "session-4-abcdef", "")
+	p := buildPod(cfg, 4, 9, "session-4-abcdef", "", "")
 	if a := p.Spec.AutomountServiceAccountToken; a == nil || !*a {
 		t.Error("KubeView on, but the ServiceAccount token is not mounted")
 	}

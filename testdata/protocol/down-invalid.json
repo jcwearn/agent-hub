@@ -8,5 +8,11 @@
   { "type": "set_model", "model": 5 },
   { "type": "set_mode", "mode": "bypassPermissions" },
   { "type": "permission_decision", "id": "x", "allow": "yes" },
-  { "type": "shutdown" }
+  { "type": "shutdown" },
+  { "type": "permission_decision", "id": "x", "allow": true, "answers": { "q": 1 } },
+  { "type": "permission_decision", "id": "x", "allow": true, "answers": ["a"] },
+  { "type": "permission_decision", "id": "x", "allow": true, "mode": "bypassPermissions" },
+  { "type": "permission_decision", "id": "x", "allow": false, "mode": "acceptEdits" },
+  { "type": "permission_decision", "id": "x", "allow": false, "answers": { "q": "a" } },
+  { "type": "permission_decision", "id": "x", "allow": true, "remember": "yes" }
 ]

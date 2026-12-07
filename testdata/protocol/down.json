@@ -13,5 +13,23 @@
     "allow": false,
     "message": "Not that one"
   },
-  { "type": "permission_decision", "id": "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64", "allow": true }
+  { "type": "permission_decision", "id": "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64", "allow": true },
+  {
+    "type": "permission_decision",
+    "id": "5b2e9c1a-7d4f-4a3b-9e8c-0f1a2b3c4d5e",
+    "allow": true,
+    "answers": { "Which library should we use?": "date-fns" }
+  },
+  {
+    "type": "permission_decision",
+    "id": "9c8b7a6d-5e4f-4321-8a9b-0c1d2e3f4a5b",
+    "allow": true,
+    "mode": "acceptEdits"
+  },
+  {
+    "type": "permission_decision",
+    "id": "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64",
+    "allow": true,
+    "remember": true
+  }
 ]

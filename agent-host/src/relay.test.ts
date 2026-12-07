@@ -71,7 +71,7 @@ test('numbers sequenced frames and sends deltas unnumbered', () => {
   relay.start()
   sockets[0].onopen!()
   sockets[0].receive({ type: 'welcome', acked: 0 })
-  relay.send({ type: 'state', turn: 'running', tasks: [] })
+  relay.send({ type: 'state', turn: 'running', tasks: [], mode: 'default' })
   relay.send({ type: 'delta', message: { type: 'stream_event' } as never })
   relay.send({ type: 'delivered', messageId: 9 })
   assert.deepEqual(

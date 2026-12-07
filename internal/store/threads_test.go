@@ -174,3 +174,28 @@ func TestSetThreadModel(t *testing.T) {
 		t.Errorf("missing thread: err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestSetThreadMode(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	th := newThread(t, s)
+	if th.Mode != ModeAcceptEdits {
+		t.Errorf("new thread mode = %q, want acceptEdits", th.Mode)
+	}
+	got, err := s.SetThreadMode(ctx, th.ID, ModePlan)
+	if err != nil || got.Mode != ModePlan {
+		t.Errorf("SetThreadMode = %+v, %v", got, err)
+	}
+	for _, bad := range []string{"", "bypassPermissions", "auto", "Plan"} {
+		if _, err := s.SetThreadMode(ctx, th.ID, bad); !errors.Is(err, ErrInvalidMode) {
+			t.Errorf("mode %q: err = %v, want ErrInvalidMode", bad, err)
+		}
+	}
+	if _, err := s.SetThreadMode(ctx, 999999, ModePlan); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing thread: %v", err)
+	}
+	// The schema refuses what the method would.
+	if _, err := s.pool.Exec(ctx, `UPDATE threads SET mode = 'bypassPermissions' WHERE id = $1`, th.ID); err == nil {
+		t.Error("the schema accepted bypassPermissions")
+	}
+}

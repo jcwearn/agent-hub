@@ -23,7 +23,7 @@
       "parent_tool_use_id": null
     }
   },
-  { "type": "state", "seq": 2, "turn": "running", "tasks": ["task-1"] },
+  { "type": "state", "seq": 2, "turn": "running", "tasks": ["task-1"], "mode": "acceptEdits" },
   { "type": "delivered", "seq": 3, "messageId": 42 },
   {
     "type": "permission_request",
@@ -32,7 +32,15 @@
     "toolName": "Bash",
     "input": { "command": "git status" },
     "title": "Claude wants to run git status",
-    "reason": "not in the allow list"
+    "reason": "not in the allow list",
+    "suggestions": [
+      {
+        "type": "addRules",
+        "rules": [{ "toolName": "Bash", "ruleContent": "git status:*" }],
+        "behavior": "allow",
+        "destination": "localSettings"
+      }
+    ]
   },
   {
     "type": "policy_denied",

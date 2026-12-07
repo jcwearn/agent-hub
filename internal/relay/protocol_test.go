@@ -39,6 +39,7 @@ func TestUpFixturesParse(t *testing.T) {
 		`{"type":"state","seq":1,"turn":"idle"}`,
 		`{"type":"delivered","seq":1}`,
 		`{"type":"permission_request","seq":1,"id":"x","toolName":"Bash","input":"rm"}`,
+		`{"type":"permission_request","seq":1,"id":"x","toolName":"Bash","input":{},"suggestions":{}}`,
 		`{"type":"error","seq":1,"message":{}}`,
 		`{"type":"policy_denied","seq":1,"toolName":"Bash","input":{}}`,
 		`{"type":"policy_denied","seq":1,"toolName":"Bash","rule":"x","input":"rm"}`,
@@ -63,16 +64,19 @@ func TestDownFramesMatchFixtures(t *testing.T) {
 		stopTaskFrame{Type: "stop_task", TaskID: "task-1"},
 		setModelFrame{Type: "set_model", Model: &model},
 		setModelFrame{Type: "set_model"},
+		setModeFrame{Type: "set_mode", Mode: "plan"},
 		permissionDecisionFrame{Type: "permission_decision", ID: "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64", Message: "Not that one"},
 		permissionDecisionFrame{Type: "permission_decision", ID: "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64", Allow: true},
+		permissionDecisionFrame{Type: "permission_decision", ID: "5b2e9c1a-7d4f-4a3b-9e8c-0f1a2b3c4d5e", Allow: true,
+			Answers: map[string]string{"Which library should we use?": "date-fns"}},
+		permissionDecisionFrame{Type: "permission_decision", ID: "9c8b7a6d-5e4f-4321-8a9b-0c1d2e3f4a5b", Allow: true, Mode: "acceptEdits"},
+		permissionDecisionFrame{Type: "permission_decision", ID: "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64", Allow: true, Remember: true},
 	}
 	var want []map[string]any
 	for _, raw := range fixtures(t, "down.json") {
 		var f map[string]any
 		_ = json.Unmarshal(raw, &f)
-		if f["type"] != "set_mode" { // not sent until the mode picker (Phase 4)
-			want = append(want, f)
-		}
+		want = append(want, f)
 	}
 	if len(ours) != len(want) {
 		t.Fatalf("%d frames, %d fixtures", len(ours), len(want))

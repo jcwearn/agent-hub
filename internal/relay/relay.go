@@ -61,6 +61,7 @@ const (
 // Store is what the relay needs from the database.
 type Store interface {
 	SetSessionState(ctx context.Context, id int64, state string) (store.Session, error)
+	SetThreadMode(ctx context.Context, id int64, mode string) (store.Thread, error)
 	QueuedMessages(ctx context.Context, threadID int64) ([]store.Message, error)
 	MarkMessageDelivered(ctx context.Context, threadID, id int64) (*store.Event, error)
 	RunningTurn(ctx context.Context, threadID int64) (store.Turn, error)
@@ -103,6 +104,9 @@ type conn struct {
 	// pendingUser is set when a message is delivered during a running
 	// turn: the next turn to start is the user's.
 	pendingUser bool
+	// mode is the permission mode last stored for the thread from this
+	// connection's state frames.
+	mode string
 
 	mu          sync.Mutex
 	interrupted bool
@@ -254,6 +258,7 @@ func (c *conn) handle(ctx context.Context, f up) error {
 		case "permission_request":
 			err = c.event(ctx, f.Seq, EventPermissionRequest, permissionRequest{
 				ID: f.ID, ToolName: f.ToolName, Input: capPayload(f.Input), Title: f.Title, Reason: f.Reason,
+				Suggestions: f.Suggestions,
 			})
 		case "policy_denied":
 			err = c.policyDenied(ctx, f)
@@ -304,11 +309,12 @@ type policyDenied struct {
 }
 
 type permissionRequest struct {
-	ID       string          `json:"id"`
-	ToolName string          `json:"toolName"`
-	Input    json.RawMessage `json:"input"`
-	Title    string          `json:"title,omitempty"`
-	Reason   string          `json:"reason,omitempty"`
+	ID          string          `json:"id"`
+	ToolName    string          `json:"toolName"`
+	Input       json.RawMessage `json:"input"`
+	Title       string          `json:"title,omitempty"`
+	Reason      string          `json:"reason,omitempty"`
+	Suggestions json.RawMessage `json:"suggestions,omitempty"`
 }
 
 // sdkHead is the part of an SDK message the relay reads.
@@ -364,6 +370,14 @@ func (c *conn) state(ctx context.Context, f up) error {
 	if _, err := c.r.store.SetSessionState(ctx, c.sess.ID, state); err != nil {
 		return err
 	}
+	// The thread's next session starts in the mode this one is in, whether
+	// the picker set it or the session left plan mode itself.
+	if store.ValidMode(f.Mode) && f.Mode != c.mode {
+		if _, err := c.r.store.SetThreadMode(ctx, c.sess.ThreadID, f.Mode); err != nil {
+			return err
+		}
+		c.mode = f.Mode
+	}
 	switch {
 	case f.Turn != "idle" && c.turn == nil:
 		if err := c.startTurn(ctx); err != nil {
@@ -380,7 +394,11 @@ func (c *conn) state(ctx context.Context, f up) error {
 			return err
 		}
 	}
-	return c.event(ctx, f.Seq, EventAgentState, map[string]any{"turn": f.Turn, "tasks": f.Tasks})
+	payload := map[string]any{"turn": f.Turn, "tasks": f.Tasks}
+	if f.Mode != "" {
+		payload["mode"] = f.Mode
+	}
+	return c.event(ctx, f.Seq, EventAgentState, payload)
 }
 
 func (c *conn) delivered(ctx context.Context, f up) error {
@@ -565,12 +583,38 @@ func (r *Relay) SetModel(ctx context.Context, threadID int64, model string) erro
 	return r.send(ctx, threadID, f)
 }
 
+// SetMode switches the thread's running session to a permission mode.
+func (r *Relay) SetMode(ctx context.Context, threadID int64, mode string) error {
+	return r.send(ctx, threadID, setModeFrame{Type: "set_mode", Mode: mode})
+}
+
+// Decision is the user's answer to a permission request. Answers, Mode and
+// Remember go only with Allow; the API checks that.
+type Decision struct {
+	Allow bool `json:"allow"`
+	// Message is told to the model on a deny.
+	Message string `json:"message,omitempty"`
+	// Answers are AskUserQuestion's, keyed by question text.
+	Answers map[string]string `json:"answers,omitempty"`
+	// Mode is switched to before the tool runs (approving a plan).
+	Mode string `json:"mode,omitempty"`
+	// Remember applies the request's suggested allow rules for the session.
+	Remember bool `json:"remember,omitempty"`
+}
+
 // Decide answers a permission request, and records the answer and who gave it.
-func (r *Relay) Decide(ctx context.Context, threadID int64, id string, allow bool, message, by string) error {
-	if err := r.send(ctx, threadID, permissionDecisionFrame{Type: "permission_decision", ID: id, Allow: allow, Message: message}); err != nil {
+func (r *Relay) Decide(ctx context.Context, threadID int64, id string, d Decision, by string) error {
+	if err := r.send(ctx, threadID, permissionDecisionFrame{
+		Type: "permission_decision", ID: id, Allow: d.Allow, Message: d.Message,
+		Answers: d.Answers, Mode: d.Mode, Remember: d.Remember,
+	}); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(map[string]any{"id": id, "allow": allow, "message": message, "by": by})
+	raw, err := json.Marshal(struct {
+		ID string `json:"id"`
+		Decision
+		By string `json:"by"`
+	}{id, d, by})
 	if err != nil {
 		return err
 	}

@@ -26,6 +26,7 @@ import (
 
 	"github.com/jcwearn/agent-hub/internal/broker"
 	"github.com/jcwearn/agent-hub/internal/credproxy"
+	"github.com/jcwearn/agent-hub/internal/github"
 	"github.com/jcwearn/agent-hub/internal/relay"
 	"github.com/jcwearn/agent-hub/internal/server"
 	"github.com/jcwearn/agent-hub/internal/sessions"
@@ -84,6 +85,25 @@ func runController(ctx context.Context) error {
 	g.Go(func() error {
 		return server.Serve(ctx, "metrics", envOr("METRICS_ADDR", ":9090"), promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	})
+
+	ghCfg, ghOn, err := githubFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if ghOn {
+		app, err := github.New(ghCfg.App)
+		if err != nil {
+			return err
+		}
+		registry := github.NewRegistry(app, reg)
+		g.Go(func() error {
+			registry.Run(ctx, ghCfg.Refresh)
+			return nil
+		})
+		slog.Info("GitHub App on", "app", ghCfg.App.AppID)
+	} else {
+		slog.Warn("GITHUB_APP_ID and GITHUB_APP_KEY_FILE are not set: agents have no GitHub access")
+	}
 
 	opts := authFromEnv(os.Getenv)
 	if sessionsOn {
@@ -156,6 +176,33 @@ func proxyFromEnv(getenv func(string) string) (credproxy.Config, error) {
 		cfg.Issued = t
 	}
 	return cfg, nil
+}
+
+// githubConfig is the GitHub App and how often its registry is refreshed.
+type githubConfig struct {
+	App     github.Config
+	Refresh time.Duration
+}
+
+// githubFromEnv reads the GitHub App's configuration. It is on when both the
+// App ID and its key file are set; one without the other is a mistake.
+func githubFromEnv(getenv func(string) string) (githubConfig, bool, error) {
+	id := strings.TrimSpace(getenv("GITHUB_APP_ID"))
+	keyFile := strings.TrimSpace(getenv("GITHUB_APP_KEY_FILE"))
+	if id == "" && keyFile == "" {
+		return githubConfig{}, false, nil
+	}
+	if id == "" || keyFile == "" {
+		return githubConfig{}, false, errors.New("GITHUB_APP_ID and GITHUB_APP_KEY_FILE must be set together")
+	}
+	if _, err := strconv.ParseInt(id, 10, 64); err != nil {
+		return githubConfig{}, false, fmt.Errorf("GITHUB_APP_ID %q is not a number", id)
+	}
+	refresh, err := time.ParseDuration(envOrFrom(getenv, "GITHUB_REGISTRY_REFRESH", "10m"))
+	if err != nil || refresh <= 0 {
+		return githubConfig{}, false, fmt.Errorf("GITHUB_REGISTRY_REFRESH must be a positive duration")
+	}
+	return githubConfig{App: github.Config{AppID: id, KeyFile: keyFile}, Refresh: refresh}, true, nil
 }
 
 func envOrFrom(getenv func(string) string, key, fallback string) string {

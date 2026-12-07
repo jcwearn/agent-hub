@@ -101,3 +101,31 @@ func TestProxyFromEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestGitHubFromEnv(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantOn  bool
+		wantErr bool
+	}{
+		{"nothing set is off", nil, false, false},
+		{"both set", map[string]string{"GITHUB_APP_ID": " 123 ", "GITHUB_APP_KEY_FILE": "/k"}, true, false},
+		{"id alone", map[string]string{"GITHUB_APP_ID": "123"}, false, true},
+		{"key alone", map[string]string{"GITHUB_APP_KEY_FILE": "/k"}, false, true},
+		{"id not a number", map[string]string{"GITHUB_APP_ID": "agent-hub", "GITHUB_APP_KEY_FILE": "/k"}, false, true},
+		{"bad refresh", map[string]string{"GITHUB_APP_ID": "1", "GITHUB_APP_KEY_FILE": "/k", "GITHUB_REGISTRY_REFRESH": "soon"}, false, true},
+		{"zero refresh", map[string]string{"GITHUB_APP_ID": "1", "GITHUB_APP_KEY_FILE": "/k", "GITHUB_REGISTRY_REFRESH": "0s"}, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, on, err := githubFromEnv(func(k string) string { return tt.env[k] })
+			if on != tt.wantOn || (err != nil) != tt.wantErr {
+				t.Fatalf("on = %v, err = %v", on, err)
+			}
+			if on && (cfg.App.AppID != "123" || cfg.App.KeyFile != "/k" || cfg.Refresh != 10*time.Minute) {
+				t.Errorf("cfg = %+v", cfg)
+			}
+		})
+	}
+}

@@ -6,7 +6,7 @@
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
-| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 merged (#8); 2.1 schema and store in review |
+| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 (#8) and 2.1 (#9) merged; 2.2 agent-host and session image in review |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
@@ -102,3 +102,28 @@
   rows hold only the sha256 of the token: a CHECK enforces 32 bytes, and the hash is cleared when
   the session ends, which revokes it. `audit_events` refuses UPDATE, DELETE and TRUNCATE.
   Next: 2.2 (agent-host and the session image).
+- 2026-12-07: 2.2 (agent-host and the session image). Choices that differ from plan.md:
+  - Node 26 instead of 24. The image uses the same `node:26-slim` digest as the controller's build
+    stage and `.node-version`, so Renovate bumps them together.
+  - Tests use `node --test`, which Node 26 runs on `.ts` files directly, instead of vitest: one
+    dependency fewer.
+
+  How it works:
+  - Protocol: sequenced frames up, resent after a reconnect past the controller's `welcome.acked`.
+    Token deltas are unsequenced and live-only.
+  - Turn state comes from the SDK's `session_state_changed` once the SDK reports it, and from
+    `result` until then.
+  - Background tasks come from `background_tasks_changed`, with ambient tasks left out.
+
+  Local smoke test of the arm64 image (read-only root filesystem, uid 1000), all passing:
+  - tini is PID 1, and the gitconfig has `safe.directory` and the bot identity.
+  - agent-config is cloned on the first start and reset on a restart.
+  - The 5 agent-config skills load (53 commands).
+
+  Two things to do:
+  - After the first release, make the new GHCR package `agent-hub-session` public. The cluster
+    has no pull secrets.
+  - gh is pinned by hand. Renovate can't update its checksums, so bump the version and both
+    checksums together.
+
+  Next: 2.3 (session manager).

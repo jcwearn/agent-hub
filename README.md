@@ -6,25 +6,28 @@ The plan and its progress are in [`docs/plans/agent-hub/`](docs/plans/agent-hub/
 
 ## Layout
 
-| Path              | What                                                                                                          |
-| ----------------- | ------------------------------------------------------------------------------------------------------------- |
-| `cmd/agent-hub`   | The one binary: `controller` (HTTP server) and `migrate` (schema, run as an init container)                   |
-| `internal/store`  | Postgres access and embedded migrations                                                                       |
-| `internal/server` | JSON API, auth middleware, SPA serving                                                                        |
-| `web/`            | The SPA (Vite, React, Tailwind, shadcn). `npm run build` writes `web/dist`, which is embedded into the binary |
-| `spike/`          | Phase 0's throwaway experiment, kept as it ran                                                                |
+| Path                | What                                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `cmd/agent-hub`     | The one binary: `controller` (HTTP server) and `migrate` (schema, run as an init container)                           |
+| `internal/store`    | Postgres access and embedded migrations                                                                               |
+| `internal/server`   | JSON API, auth middleware, SPA serving                                                                                |
+| `web/`              | The SPA (Vite, React, Tailwind, shadcn). `npm run build` writes `web/dist`, which is embedded into the binary         |
+| `agent-host/`       | Runs in each session pod: one Claude Agent SDK session, relayed to the controller. Its own image, `agent-hub-session` |
+| `testdata/protocol` | Example frames of the session WebSocket protocol, decoded by both sides' tests                                        |
+| `spike/`            | Phase 0's throwaway experiment, kept as it ran                                                                        |
 
 ## Developing
 
 ```sh
 npm install
+npm install --prefix agent-host
 export DB_HOST=127.0.0.1:5432 DB_NAME=agenthub DB_USER=postgres DB_PASSWORD=... DB_SSLMODE=disable
 go run ./cmd/agent-hub migrate
 make run       # controller on :8080, authentication off
 npm run dev    # SPA on :5173 with hot reload, proxying /api to :8080
 ```
 
-`make test` and `make lint` run both halves. The Go store tests start their own Postgres
+`make test` and `make lint` run the Go code, the SPA and agent-host. The Go store tests start their own Postgres
 through embedded-postgres; set `AGENT_HUB_TEST_DATABASE_URL` to use an existing one instead.
 
 ## Authentication

@@ -1,0 +1,189 @@
+// One Claude Agent SDK session in streaming-input mode, driven by frames from
+// the controller. The SDK's `query` is passed in, so tests run against a fake.
+import { randomUUID } from 'node:crypto'
+import type {
+  Options,
+  PermissionMode,
+  PermissionResult,
+  Query,
+  SDKMessage,
+  SDKUserMessage,
+  query,
+} from '@anthropic-ai/claude-agent-sdk'
+import type { DownFrame, StateFrame } from './protocol.ts'
+import type { Outgoing } from './relay.ts'
+
+export interface HostOptions {
+  query: typeof query
+  /** Base options; the host adds the prompt stream, resume and canUseTool. */
+  options: Options
+  /** The SDK session to resume, if the workspace has one. */
+  resume?: string
+  send: (frame: Outgoing) => void
+  /** Called with the session id from each init, to persist it for resume. */
+  saveSessionId: (id: string) => void
+  log?: (msg: string) => void
+}
+
+interface Queued {
+  messageId: number
+  text: string
+}
+
+type Decision = { allow: boolean; message?: string }
+
+export class Host {
+  #opts: HostOptions
+  #log: (msg: string) => void
+  #q: Query | null = null
+  #queue: Queued[] = []
+  #wake: (() => void) | null = null
+  #approvals = new Map<string, (d: Decision) => void>()
+  #turn: StateFrame['turn'] = 'idle'
+  #tasks: string[] = []
+  /** Once the SDK reports its own state, the host stops inferring it. */
+  #sdkReportsState = false
+
+  constructor(opts: HostOptions) {
+    this.#opts = opts
+    this.#log = opts.log ?? ((msg) => console.error(`host: ${msg}`))
+  }
+
+  /** Runs the session until the SDK's stream ends, which only a failure causes. */
+  async run(): Promise<void> {
+    this.#q = this.#opts.query({
+      prompt: this.#input(),
+      options: {
+        ...this.#opts.options,
+        resume: this.#opts.resume,
+        canUseTool: (name, input, o) => this.#canUseTool(name, input, o),
+      },
+    })
+    for await (const msg of this.#q) this.#forward(msg)
+  }
+
+  /** Acts on a frame from the controller. */
+  async handle(frame: DownFrame): Promise<void> {
+    switch (frame.type) {
+      case 'user':
+        this.#queue.push({ messageId: frame.messageId, text: frame.text })
+        this.#wake?.()
+        return
+      case 'permission_decision': {
+        const resolve = this.#approvals.get(frame.id)
+        if (!resolve) {
+          this.#log(`decision for unknown permission request ${frame.id}`)
+          return
+        }
+        resolve({ allow: frame.allow, message: frame.message })
+        return
+      }
+    }
+    const q = this.#q
+    if (!q) return
+    try {
+      switch (frame.type) {
+        case 'interrupt':
+          await q.interrupt()
+          return
+        case 'stop_task':
+          await q.stopTask(frame.taskId)
+          return
+        case 'set_model':
+          await q.setModel(frame.model ?? undefined)
+          return
+        case 'set_mode':
+          await q.setPermissionMode(frame.mode as PermissionMode)
+          return
+      }
+    } catch (err) {
+      this.#log(`${frame.type}: ${String(err)}`)
+    }
+  }
+
+  /** The prompt stream: a message counts as delivered when the SDK pulls it. */
+  async *#input(): AsyncGenerator<SDKUserMessage> {
+    for (;;) {
+      const next = this.#queue.shift()
+      if (!next) {
+        await new Promise<void>((resolve) => (this.#wake = resolve))
+        this.#wake = null
+        continue
+      }
+      this.#opts.send({ type: 'delivered', messageId: next.messageId })
+      if (!this.#sdkReportsState) this.#setState('running', this.#tasks)
+      yield {
+        type: 'user',
+        message: { role: 'user', content: next.text },
+        parent_tool_use_id: null,
+      }
+    }
+  }
+
+  #forward(msg: SDKMessage): void {
+    if (msg.type === 'stream_event') {
+      this.#opts.send({ type: 'delta', message: msg })
+      return
+    }
+    this.#opts.send({ type: 'sdk', message: msg })
+    if (msg.type === 'system') {
+      switch (msg.subtype) {
+        case 'init':
+          this.#opts.saveSessionId(msg.session_id)
+          break
+        case 'session_state_changed':
+          this.#sdkReportsState = true
+          this.#setState(msg.state, this.#tasks)
+          break
+        case 'background_tasks_changed':
+          this.#setState(
+            this.#turn,
+            msg.tasks.filter((t) => !t.ambient).map((t) => t.task_id),
+          )
+          break
+      }
+    } else if (msg.type === 'result' && !this.#sdkReportsState) {
+      this.#setState('idle', this.#tasks)
+    }
+  }
+
+  #setState(turn: StateFrame['turn'], tasks: string[]): void {
+    if (
+      turn === this.#turn &&
+      tasks.length === this.#tasks.length &&
+      tasks.every((t, i) => t === this.#tasks[i])
+    )
+      return
+    this.#turn = turn
+    this.#tasks = tasks
+    this.#opts.send({ type: 'state', turn, tasks })
+  }
+
+  async #canUseTool(
+    toolName: string,
+    input: Record<string, unknown>,
+    opts: { signal: AbortSignal; title?: string; decisionReason?: string },
+  ): Promise<PermissionResult> {
+    const id = randomUUID()
+    const decision = await new Promise<Decision>((resolve) => {
+      this.#approvals.set(id, resolve)
+      opts.signal.addEventListener(
+        'abort',
+        () => resolve({ allow: false, message: 'The request was cancelled.' }),
+        { once: true },
+      )
+      this.#opts.send({
+        type: 'permission_request',
+        id,
+        toolName,
+        input,
+        title: opts.title,
+        reason: opts.decisionReason,
+      })
+    })
+    this.#approvals.delete(id)
+    if (!decision.allow)
+      return { behavior: 'deny', message: decision.message || 'Denied by the user.' }
+    return { behavior: 'allow', updatedInput: input }
+  }
+}

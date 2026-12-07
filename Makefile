@@ -19,17 +19,20 @@ run: ## Run the controller on :8080 with auth off (needs DB_* set); pair with `n
 	INSECURE_NO_AUTH=true go run ./cmd/agent-hub controller
 
 .PHONY: test
-test: ## Run the Go tests with the race detector, then the SPA tests
+test: ## Run the Go tests with the race detector, then the SPA and agent-host tests
 	go test -race ./...
 	npm test
+	npm test --prefix agent-host
 
 .PHONY: lint
-lint: ## Run golangci-lint at the pinned version, then the SPA's format, lint and typecheck
+lint: ## Run golangci-lint at the pinned version, then format and lint (SPA and agent-host) and both typechecks
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_VERSION) run
 	npm run format:check
 	npm run lint
 	npm run typecheck
+	npm run typecheck --prefix agent-host
 
 .PHONY: image
-image: ## Build the container image locally
+image: ## Build both container images locally
 	docker build -t $(IMAGE):dev .
+	docker build -t $(IMAGE)-session:dev agent-host

@@ -1,0 +1,9 @@
+# Deny everything, then allow what the image needs.
+*
+
+!package.json
+!package-lock.json
+!entrypoint.sh
+!src/
+
+**/*.test.ts

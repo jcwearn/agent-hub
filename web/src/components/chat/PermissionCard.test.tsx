@@ -1,0 +1,58 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PermissionCard } from './PermissionCard'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const request = {
+  kind: 'permission' as const,
+  id: 'req-1',
+  toolName: 'Bash',
+  input: { command: 'make deploy' },
+  title: 'Claude wants to run make deploy',
+}
+
+describe('PermissionCard', () => {
+  it('posts the decision', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<PermissionCard threadId={7} item={request} />)
+    expect(screen.getByText('make deploy')).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    expect(fetchMock).toHaveBeenCalledWith('/api/threads/7/permissions/req-1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"allow":false,"message":""}',
+    })
+    // Until the decision comes back on the event stream, no second answer.
+    expect((screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows a failure and lets the user try again', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{"error":"the agent is not connected"}', { status: 409 })),
+    )
+    render(<PermissionCard threadId={7} item={request} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(screen.getByRole('alert').textContent).toBe('the agent is not connected')
+    expect((screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    )
+  })
+
+  it('closes once decided or expired', () => {
+    const { rerender } = render(
+      <PermissionCard
+        threadId={7}
+        item={{ ...request, decision: { allow: true, by: 'me@example.com' } }}
+      />,
+    )
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByText('Allowed by me@example.com')).toBeTruthy()
+    rerender(<PermissionCard threadId={7} item={{ ...request, expired: true }} />)
+    expect(screen.getByText('No longer waiting.')).toBeTruthy()
+  })
+})

@@ -18,7 +18,6 @@ The plan and its progress are in [`docs/plans/agent-hub/`](docs/plans/agent-hub/
 | `web/`               | The SPA (Vite, React, Tailwind, shadcn). `npm run build` writes `web/dist`, which is embedded into the binary         |
 | `agent-host/`        | Runs in each session pod: one Claude Agent SDK session, relayed to the controller. Its own image, `agent-hub-session` |
 | `testdata/protocol`  | Example frames of the session WebSocket protocol, decoded by both sides' tests                                        |
-| `spike/`             | Phase 0's throwaway experiment, kept as it ran                                                                        |
 
 ## Developing
 

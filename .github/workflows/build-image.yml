@@ -1,7 +1,7 @@
 name: Build Image
 
-# Builds both images without pushing: with no `image` input the shared
-# workflow skips the registry login. Pushing is release.yml's job.
+# Builds without pushing: with no `image` input the shared workflow skips the
+# registry login. Pushing is release.yml's job.
 
 on:
   pull_request:
@@ -12,11 +12,3 @@ jobs:
     permissions:
       contents: read
     uses: jcwearn/workflows/.github/workflows/docker-build.yaml@29f333fce6bf9f0ac061d2f791841bda5b71b231 # v1.9.2
-
-  # The session pods' image: agent-host and the agent's tools.
-  build-session:
-    permissions:
-      contents: read
-    uses: jcwearn/workflows/.github/workflows/docker-build.yaml@29f333fce6bf9f0ac061d2f791841bda5b71b231 # v1.9.2
-    with:
-      context: agent-host

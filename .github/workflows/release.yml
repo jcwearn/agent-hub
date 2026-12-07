@@ -54,6 +54,8 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+  # Runs after `release` has finished, so its build and this one never share
+  # the shared docker-build workflow's concurrency group at the same time.
   session-image:
     needs: [release, session-tags]
     permissions:

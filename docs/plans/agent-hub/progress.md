@@ -1,13 +1,13 @@
 # Progress: agent-hub
 
-## Current Status: In Progress (Phases 0–2 complete; Phase 3 in progress)
+## Current Status: In Progress (Phases 0–3 complete; Phase 4 next)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
-| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.6 merged (#17–#23), released as 0.13.0; G1 done; K1 merged (k3s-cluster #1314); K2 in review (k3s-cluster #1316); R1 script in review; then the live checks |
+| 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
@@ -270,9 +270,9 @@
   Claude token ExternalSecret, the controller and session service accounts and RBAC, and the
   network policies. K2 (#1313) deployed 0.7.0 with the session image, the bot identity, the token
   file and a PodMonitor.
-  - GitHub App `agent-hub-jcwearn`, created with no permissions and not installed.
-    `GIT_BOT_NAME=agent-hub-jcwearn[bot]`,
-    `GIT_BOT_EMAIL=366170138+agent-hub-jcwearn[bot]@users.noreply.github.com`.
+  - GitHub App `jcwearn-agent-hub`, created with no permissions and not installed.
+    `GIT_BOT_NAME` and `GIT_BOT_EMAIL` were set with the name reversed (`agent-hub-jcwearn[bot]`)
+    until Phase 3's live check caught it (k3s-cluster #1318). The id, 366170138, was right.
   - Live acceptance, run through a port-forward with the auth header:
     - Two sessions ran at once on different nodes.
     - Interrupting `sh -c 'while :; do :; done'` ended the turn as interrupted in about 3s. The
@@ -586,3 +586,51 @@
     only), because their workflows push to main. The other 7 also require a PR.
   - Repository admins bypass. `apply.sh [--dry-run]` is idempotent and updates a ruleset by name.
   - It hasn't been run yet: the owner runs it, or tells the agent to.
+- 2026-12-07: Phase 3 complete.
+  - K2 (k3s-cluster #1316) deployed 0.13.0. The controller logged `GitHub App on app=6104168
+    owner=jcwearn` and `registry refreshed repos=20`.
+  - R1 is applied (#24's `apply.sh`). GitHub's effective rules
+    (`repos/{o}/{r}/rules/branches/{default}`):
+    - deletion, non_fast_forward and pull_request on agent-hub, alert-agent, ansible-runner,
+      hivemind, renovate-config, workflows and world-clock
+    - deletion and non_fast_forward on jackson-wearn and resume
+  - Live checks, in thread 13 through the UI (Chrome, owner signed in). The owner approved each
+    Bash prompt, because acceptEdits asks for Bash.
+    - Refused by the hook, with the reason shown as a "Blocked …" notice and a `hook` audit row:
+      `gh pr merge`, `git push origin --delete`, `git push -f origin main`, `gh api -X DELETE`
+      and `kubectl get secrets`. The hook runs before the permission prompt, so none of these
+      asked.
+    - The same merge as a GraphQL `mergePullRequest` gets past the hook by design. The proxy
+      answered 403 "merging PRs is never allowed", with a `github.graphql` deny row.
+    - Allowed:
+      - A clone of k3s-cluster through the proxy, audited as fetches.
+      - `kubectl get pods -A` (111).
+      - From the pod, TCP to the session port and to the internet connected. A LAN address and
+        the controller's UI port were refused (ECONNREFUSED is how this cluster's policy
+        rejects).
+    - No credentials in the pod. The env holds only `GITHUB_PROXY_URL`, `GITHUB_OWNER`, the bot
+      identity, the `GH_TOKEN` placeholder and `GH_NO_UPDATE_NOTIFIER`. gitconfig and gh's
+      config hold the proxy wiring only, and the App key is mounted only in the controller.
+    - A real PR, end to end:
+      - The agent created `agent/phase3-acceptance`, and it was recorded in `agent_refs` as
+        thread 13's.
+      - It opened draft k3s-cluster #1317 (author `app/jcwearn-agent-hub`, commits credited to
+        `jcwearn-agent-hub[bot]`), then force-pushed its own branch, which was allowed.
+      - #1317 and the branch are for the owner to close and delete.
+    - The rate limit: 40 parallel probes gave 4×200 and 36×429 (`retry-after=1`). That was the
+      Anthropic concurrency cap of 4, audited as `rate_limited` with reason concurrency. The
+      agent's next turns ran normally.
+  - **Found and fixed:** the bot's login is `jcwearn-agent-hub[bot]` (id 366170138), but
+    `GIT_BOT_NAME` and `GIT_BOT_EMAIL` had it reversed since Phase 0. Commits were credited
+    anyway, because GitHub matches the id, but the proxy compares logins.
+    - Before the fix, `gh pr edit` on the bot's own PR was denied ("opened by
+      jcwearn-agent-hub[bot]; agents edit only their own").
+    - After k3s-cluster #1318 rolled out, the same edit in the same session was allowed. The
+      controller restart didn't end the session.
+  - Not observable: the init event has no field for auto mode, so `disableAutoMode` can't be
+    confirmed live. It's moot, because the UI and protocol accept only default, acceptEdits and
+    plan.
+  - Built-in plugins as loaded: sec-default, agents-md, telemetry, privacy, plugin-authoring and
+    verbs. All are left on; nothing conflicts so far. Revisit in Phase 4 if one gets in the way.
+  - Next: Phase 4 (Claude Code parity). It needs a step breakdown in plan.md first, as Phases 2
+    and 3 had.

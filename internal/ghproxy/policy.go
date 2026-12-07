@@ -116,7 +116,7 @@ type Facts interface {
 // Policy decides requests for one bot identity.
 type Policy struct {
 	// Bot is the App's bot login, as the REST API spells it
-	// ("agent-hub-jcwearn[bot]"). PRs and issues it opened are the agents'.
+	// ("jcwearn-agent-hub[bot]"). PRs and issues it opened are the agents'.
 	Bot   string
 	Facts Facts
 }

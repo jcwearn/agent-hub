@@ -63,7 +63,7 @@ session pod (1 per thread) ──outbound WebSocket──> controller
     - Anything worth keeping is pushed to git, and transcripts live in Postgres, so a short snapshot tier is enough.
     - The export squashes every user to root/root, like `k8s-nfs`, so files in the pod show as owned by uid 0. git refuses such repos as "dubious ownership" (Phase 0), so the session gitconfig sets `safe.directory '*'`. Mapping to a uid-1000 user was rejected: it needs a TrueNAS user and group and a chowned dataset root, all to fix what that one git setting fixes (truenas-infra #51).
   - PVCs are garbage-collected 30 days after a thread is archived or goes idle. Deleting a PVC is a controller action and is recorded in the audit log.
-  - Cap on concurrently active pods (default 4). Requests about 250m/512Mi, limits about 2 CPU/4Gi. Spread across the 3 nodes.
+  - Cap on concurrently active pods (default 10). At the cap, the longest-idle session with no running turn or background task is stopped; if all are busy, the message is refused with an "all sessions busy" state. Requests about 250m/512Mi, limits about 2 CPU/4Gi (overcommitted on purpose). Spread across the 3 nodes.
   - PSS `restricted`.
   - agent-host runs under `tini` as PID 1: Node doesn't reap, so killed tool processes otherwise stay zombies.
   - git config: the session's gitconfig sets `safe.directory '*'` (root-squashed NFS, above) and the GitHub App's bot name and noreply address. Without one, commits fail, and agent-config's rules stop the agent from inventing one.
@@ -166,11 +166,199 @@ Results: `docs/plans/agent-hub/spike-findings.md`. All checks ran on the cluster
 - Acceptance: authenticated SPA at `agents.${DOMAIN}`. Threads can be created, listed and renamed, but there is no agent yet.
 
 ### Phase 2: Session runtime and chat
-- Session pod and PVC lifecycle (create, attach, idle-stop, resume, concurrency cap, crash detection).
-- agent-host with a WebSocket relay; events persisted and fanned out over SSE. agent-host runs under `tini`; the session gitconfig sets the bot identity.
-- The controller's Anthropic credential proxy with per-session tokens (capability policy item 6). It lands here, not in Phase 3, so no session ever runs with the token in its pod.
-- The UI shows a token-streaming chat with collapsible tool cards (Bash output, file diffs, reads), an interrupt button, a thread sidebar and a model picker; queued-message state; a running-tasks panel with Stop; agent-initiated turns; subscription usage from `rate_limit_event`.
-- Acceptance: two threads run at the same time in separate pods; Stop interrupts mid-tool and leaves no zombie process; an idle thread resumes with its files intact; no session pod's filesystem or env holds the OAuth token.
+Goal: threads run agents. Each thread gets a session pod with its own PVC, sessions reach Anthropic only through the controller's credential proxy, and chat streams to the SPA.
+
+Decisions (2026-12-07):
+- **New dependencies:** `k8s.io/client-go`, `github.com/coder/websocket` and `prometheus/client_golang` (Go); `react-markdown` and `remark-gfm` (SPA). agent-host adds only the pinned Agent SDK and uses Node's built-in WebSocket.
+- **Minimal session toolchain:** tini, git, gh, node, jq, ripgrep and the Claude binary. go, python, kubectl, flux, kustomize, yq and tofu come in Phase 3/4, when they become useful (kubectl needs Phase 3's read-only RBAC anyway).
+- **Bot identity:** the GitHub App is created in Phase 2 for its name and noreply address only (`GIT_BOT_NAME`, `GIT_BOT_EMAIL`; public values). Its private key arrives with Phase 3.
+- **Cap 10, evicting the longest-idle session** (see Session pods above).
+- **A minimal permission card.** canUseTool must answer something, and without a card a Bash prompt hangs the turn. Phase 2 has a generic allow/deny card (tool name plus input) with a default mode of `acceptEdits`. Phase 4 keeps the plan card, the AskUserQuestion card and the mode picker.
+- **Token deltas are not persisted.** `stream_event` deltas are fanned out live without an SSE `id`, and only complete SDK messages are stored. Replay after a reconnect shows finished messages, and live deltas resume from there.
+- **Session state stays on the PVC** (Phase 0 check 10). The SDK's `sessionStore` (Postgres) is deferred.
+- **A baseline session NetworkPolicy ships now,** not in Phase 3: a pod running arbitrary Bash must not reach the LAN. Phase 3 refines egress for github-proxy.
+- **The controller listens on 3 ports:**
+  - `:8080`: UI, reachable only from the gateway, as in Phase 1.
+  - `:8081`: session traffic (WebSocket and credential proxy), reachable only from session pods. Bearer auth, and none of the UI's auth middleware.
+  - `:9090`: metrics, reachable only from Prometheus.
+- **The audit table starts now:** `audit_events` (append-only) records session lifecycle: pod create, stop and evict; token issue and revoke; PVC delete.
+
+Steps, in order: 2.0 to 2.6 in agent-hub. K1 can land any time; it stays a draft until the Bitwarden value exists. K2 follows the 2.6 release. agent-hub code PRs are labelled `release:minor`; docs PRs `release:skip`.
+
+#### 2.0 Docs: this breakdown (agent-hub)
+- This section, and Phase 2 marked In Progress in `progress.md`.
+
+#### 2.1 Schema and store (agent-hub)
+- Migrations:
+  - `0002_sessions.sql`: `threads` gains `model` and `status`. New `sessions` table (thread_id, pod, pvc, state starting|running|idle|stopping|stopped|crashed, token_hash, last_active, stopped_reason). New `messages` table (thread_id, client_id, text, state queued|delivered|failed, created_by).
+  - `0003_events.sql`: `turns` (thread_id, status, started_by user|agent, usage jsonb, failure_reason) and `events` (thread_id, seq, turn_id, kind, payload jsonb, created_at; unique (thread_id, seq)).
+  - `0004_audit.sql`: `audit_events`, append-only, enforced by a trigger that rejects UPDATE and DELETE.
+- Store methods:
+  - sessions CRUD and state transitions, and lookup by token hash
+  - per-thread seq allocation in one transaction, and `EventsAfter(thread, seq)`
+  - turns, messages, and `Audit(...)`
+- Files: `internal/store/{sessions,events,messages,audit}.go` with tests, and `internal/store/migrations/`.
+- Acceptance: embedded-postgres tests cover:
+  - seq stays monotonic under concurrent appends
+  - replay after a given seq
+  - audit UPDATE and DELETE are refused
+  - only a hash of each token is stored
+
+  `make test lint` passes.
+
+#### 2.2 agent-host and the session image (agent-hub)
+- `agent-host/` (TypeScript; replaces `spike/base/agent-host`): one SDK `query()` in streaming-input mode.
+  - At pod start it resumes from `$WORKSPACE/.agent-host/session-id`.
+  - It dials the controller's `/session/ws` on `:8081` with `Authorization: Bearer $SESSION_TOKEN`, and reconnects with backoff.
+  - Frames up: `hello`, `sdk`, `state` (turn running, background tasks), `delivered` and `error`. Each carries a host seq, and unacked frames are resent after a reconnect.
+  - Frames down: `user`, `interrupt`, `stop_task`, `set_model`, `set_mode` and `permission_decision`.
+  - canUseTool parks on a `permission_request` frame.
+  - `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` come from env, and no token file exists in the pod.
+- Protocol: `agent-host/src/protocol.ts` and `internal/relay/protocol.go`, kept in step by shared golden JSON fixtures in `testdata/protocol/` that both test suites decode.
+- `agent-host/Dockerfile`:
+  - `node:24-trixie-slim`, pinned by digest.
+  - apt installs tini, git, ca-certificates, jq and ripgrep. gh is checksum-verified.
+  - The SDK and its native Claude binary are installed at build time, so pods no longer download about 400 MB on every start.
+  - `ENTRYPOINT ["tini","--","/opt/agent-host/entrypoint.sh"]`, as uid 1000, with a read-only root filesystem.
+- `agent-host/entrypoint.sh`:
+  - `HOME=/workspace/.home`.
+  - gitconfig: `safe.directory '*'`, and `user.name`/`user.email` from `GIT_BOT_NAME`/`GIT_BOT_EMAIL`.
+  - Clones agent-config into `~/.claude`, or fast-forwards an existing clone (the spike's `setup.sh` logic), then `exec node`.
+- CI: typecheck and vitest for `agent-host/`. `build-image.yml` and `release.yml` gain a second image, `ghcr.io/jcwearn/agent-hub-session`, built from `agent-host/` with the same version tag (a second job using the release job's `version` output).
+- Acceptance:
+  - vitest against a mocked SDK covers:
+    - message → `user` frame → input generator
+    - interrupt
+    - a permission request parking and resolving
+    - resend after reconnect
+    - resume-id persistence
+  - The image builds for arm64 locally.
+  - `docker run` with a read-only rootfs as uid 1000:
+    - tini is PID 1
+    - the gitconfig carries the bot identity and `safe.directory`
+    - agent-config's skills load
+
+#### 2.3 Session manager (agent-hub)
+- `internal/sessions` (client-go):
+  - Pod:
+    - Bare, `restartPolicy: Never`, SA `agent-hub-session` with `automountServiceAccountToken: false`.
+    - PSS restricted: uid 1000, read-only rootfs, emptyDir `/tmp`.
+    - Topology spread across nodes. Requests 250m/512Mi, limits 2 CPU/4Gi.
+    - Labels `agent-hub/thread` and `agent-hub/session`.
+  - PVC `thread-<id>` on `truenas-nfs-sandbox`.
+  - A per-session Secret holds the bearer token, exposed as `SESSION_TOKEN` and `ANTHROPIC_AUTH_TOKEN`. Each pod start mints a new token and revokes the old hash.
+- Lifecycle:
+  - `Ensure(thread)` creates the PVC if it is missing, then the Secret and the Pod, and waits for `hello`.
+  - `Stop(reason)`.
+  - Idle reaper: a session is stopped after 15 minutes with no turn and no background task.
+  - Cap: 10 sessions, evicting the longest-idle as above.
+  - Crash detection from a pod watch (Failed, OOMKilled or deleted) and a WebSocket-silence timeout. The session becomes `crashed`, and its open turn fails with a reason.
+  - Reconcile at startup: adopt labelled pods; rows with no pod become stopped.
+  - PVC garbage collection 30 days after `last_active`, audited.
+- Config from env: `SESSION_IMAGE`, `SESSION_NAMESPACE`, `SESSION_CAP` (10), `SESSION_IDLE` (15m), `PVC_RETENTION` (720h), `GIT_BOT_NAME`, `GIT_BOT_EMAIL`, `SESSION_LISTEN_ADDR` (`:8081`) and `METRICS_ADDR` (`:9090`).
+- `/metrics` on `:9090`: active sessions, starts, evictions, crashes and proxy request counts.
+- Files: `internal/sessions/*`, `cmd/agent-hub/main.go`, and `internal/server/server.go` (new listeners).
+- Acceptance:
+  - Fake-clientset tests cover:
+    - the rendered pod spec: security context, no SA token, env and token wiring
+    - cap and eviction choice
+    - the idle reaper
+    - crash → state
+    - reconcile
+    - PVC garbage collection
+    - an audit row for each action
+  - A bearer token is accepted only while its session is live.
+
+#### 2.4 Credential proxy (agent-hub)
+- `internal/credproxy`, on `:8081` under `/anthropic/`:
+  - Authenticates the session's bearer token against its hash.
+  - Reads the OAuth token from `CLAUDE_TOKEN_FILE`, and reads it again when the file changes (an ESO force-sync).
+  - Swaps in `Authorization: Bearer`, drops `x-api-key`, and adds the `oauth-2025-04-20` beta.
+  - Allows only `POST /v1/messages`, `POST /v1/messages/count_tokens` and `HEAD /api/hello`.
+  - Streams responses unbuffered.
+  - Logs method, path, status and thread only.
+- Metrics: `agent_hub_claude_token_age_seconds` (from the file's mtime, or an optional `CLAUDE_TOKEN_ISSUED` date), and request counts per thread.
+- Acceptance, against an httptest upstream:
+  - The upstream sees the real token; no response to the session carries it.
+  - Disallowed paths and methods get 403; a bad or revoked token gets 401.
+  - Deltas stream through without buffering.
+  - Logs contain no headers or bodies (asserted).
+
+#### 2.5 Relay, persistence, SSE fan-out, chat API (agent-hub)
+- `internal/relay`: `GET /session/ws` on `:8081`, with bearer auth.
+  - Complete SDK messages become `events` with the next seq.
+  - Turns are derived: started by the user, or by the agent when no user message preceded it.
+  - `stream_event` deltas are only published live.
+  - Payloads over a size cap are truncated with a marker.
+- `internal/broker`: in-process pub/sub keyed by thread, with bounded subscriber channels. A slow subscriber is dropped and reconnects with `Last-Event-ID`.
+- UI API on `:8080`:
+  - `POST /api/threads/{id}/messages`: starts a session if needed. The message stays `queued` until `delivered`.
+  - `POST …/interrupt`, `POST …/tasks/{taskId}/stop`, `PATCH …/model`, `POST …/permissions/{reqId}` and `POST …/session/stop`.
+  - `GET …/events`: SSE with `Last-Event-ID` replay from Postgres, then live, with a ping every 20 seconds.
+- To verify while building: when does the SDK pull a message sent mid-turn? If pulling it from the input generator doesn't match delivery at the tool boundary, mark it delivered on the next SDK message instead.
+- Acceptance, with embedded-postgres and an in-process WebSocket fake of agent-host:
+  - A message reaches the host as a `user` frame.
+  - SDK frames are persisted as events and reach SSE.
+  - A reconnect with `Last-Event-ID` replays without gaps or duplicates, and two subscribers see the same order.
+  - An agent-started turn is recorded.
+  - Interrupt and stop_task reach the host.
+  - CrossOriginProtection covers the new POSTs.
+
+#### 2.6 Chat UI (agent-hub)
+- Thread view, with an SSE hook (`web/src/lib/events.ts`) that reconnects with `Last-Event-ID`.
+- Messages: markdown via react-markdown and remark-gfm, with tokens streaming in live.
+- Collapsible tool cards: Bash command and output, Edit/Write diffs, Read path and excerpt, and a generic fallback.
+- Composer: undelivered messages show as queued, with "interrupt and send"; an Interrupt button while a turn runs.
+- Header: a model picker, and a session badge (starting, running, idle, stopped or crashed) with a Stop control.
+- A running-tasks panel with Stop.
+- Turns the agent started are marked as such.
+- A usage meter from `rate_limit_event` (5-hour and 7-day utilization and reset times). It shows tokens, not dollars.
+- The generic permission card.
+- Delete `spike/`.
+- Acceptance:
+  - vitest/RTL tests cover:
+    - the event reducer: deltas → message, replay dedup, agent-started turns, queued → delivered
+    - tool-card rendering
+    - the composer's interrupt and queued states
+    - the permission card's POST
+  - `npm run build` passes.
+  - The layout is usable at 390px wide.
+
+#### K1 Secret, RBAC, NetworkPolicy (k3s-cluster; draft until the Bitwarden value exists)
+- `/add-secret agent-hub/agent-hub-claude`: `apps/agent-hub/claude-externalsecret.yaml`, key `CLAUDE_CODE_OAUTH_TOKEN` from Bitwarden `agent-hub.agent-hub-claude.CLAUDE_CODE_OAUTH_TOKEN`. I create the value (a fresh `claude setup-token`); no agent ever sees it.
+- `apps/agent-hub/rbac.yaml`, following medic's pattern:
+  - SA `agent-hub`, with a Role in its own namespace only:
+    - pods: create, get, list, watch, delete
+    - persistentvolumeclaims: create, get, list, delete
+    - secrets: create, get, delete
+  - SA `agent-hub-session`, with no bindings.
+- `apps/agent-hub/networkpolicy.yaml`:
+  - Controller ingress: `:8081` from session pods, and `:9090` from the prometheus namespace.
+  - Controller egress: the API server (the nodes' 6443, as alert-agent does) and HTTPS (443) to the internet, with RFC1918, CGNAT and link-local excluded.
+  - A new policy for session pods: no ingress. Egress to DNS, the controller's `:8081`, and HTTPS (443) to the internet with the same exclusions.
+- `apps/agent-hub/service.yaml`: a `session` port, 8081.
+- Acceptance:
+  - `scripts/render.sh apps/agent-hub`, kubeconform and kube-linter pass.
+  - After merge the ExternalSecret is `SecretSynced`, and the 0.1.0 controller is unaffected.
+
+#### K2 Deploy Phase 2 (k3s-cluster; after the 2.6 release)
+- `deployment.yaml`:
+  - The new digest, `serviceAccountName: agent-hub`, and the SA token automounted.
+  - Ports 8081 and 9090.
+  - The `agent-hub-claude` secret mounted as a file at `/var/run/claude/token` (`CLAUDE_TOKEN_FILE`).
+  - Env: `SESSION_IMAGE` (tag@digest), `GIT_BOT_NAME`/`GIT_BOT_EMAIL` from the App, and the cap, idle and retention settings.
+  - A higher memory limit for the SSE and WebSocket fan-out.
+- `podmonitor.yaml`: the controller's `/metrics`.
+- `renovate.json`: a regex customManager for `SESSION_IMAGE`, grouped with the controller image so they bump together.
+- Acceptance: Flux reconciles, and the controller logs its session listener and metrics.
+
+#### Phase 2 acceptance (live)
+- Two threads run at once, in separate pods on different nodes.
+- Stop during `python -c 'while 1: pass'` ends the turn within seconds, and `ps` in the pod shows no `<defunct>` processes.
+- After 15 minutes idle the pod is gone. The next message recreates it, and the agent recalls earlier context and lists a file it wrote before.
+- An 11th session evicts the longest-idle one, and the eviction is in `audit_events`.
+- The session pod has no `CLAUDE_CODE_OAUTH_TOKEN` and no `/var/run/claude`; its `ANTHROPIC_AUTH_TOKEN` is the session token. The controller logs `POST /v1/messages -> 200` with no headers, and a stopped session's token gets 401.
+- `git config user.email` in the pod shows the App's noreply address.
 
 ### Phase 3: Guardrails and credential isolation
 - github-proxy (REST, GraphQL and git smart-HTTP policy), the App installation and token minting, the Claude settings (`managedSettings`) and PreToolUse hook, egress NetworkPolicy, per-session rate limits on the credential proxy, and repo rulesets.

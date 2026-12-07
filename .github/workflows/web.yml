@@ -1,0 +1,19 @@
+name: Web
+
+# The SPA's checks: format, lint, typecheck, test, build. Runs in parallel with
+# ci.yml, which covers the Go side; package.json sits at the repo root because
+# the shared workflow runs from there.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  web:
+    permissions:
+      contents: read
+    # Renovate keeps this digest current and the comment naming its exact
+    # release. Never `# v1`: it fails zizmor's ref-version-mismatch audit.
+    uses: jcwearn/workflows/.github/workflows/node-ci.yaml@29f333fce6bf9f0ac061d2f791841bda5b71b231 # v1.9.2

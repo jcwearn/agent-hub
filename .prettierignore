@@ -1,0 +1,11 @@
+# npm owns this.
+package-lock.json
+
+# Archival records of shipped work, kept as written.
+docs/plans/
+
+# Build output.
+web/dist/
+
+# The spike is frozen as it ran; see spike/README.md.
+spike/

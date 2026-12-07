@@ -1,0 +1,10 @@
+name: Require Release Label
+
+on:
+  pull_request:
+    types: [opened, reopened, edited, labeled, unlabeled, synchronize]
+    branches: [main]
+
+jobs:
+  check:
+    uses: jcwearn/workflows/.github/workflows/require-release-label.yaml@29f333fce6bf9f0ac061d2f791841bda5b71b231 # v1.9.2

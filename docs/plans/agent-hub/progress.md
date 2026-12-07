@@ -1,12 +1,12 @@
 # Progress: agent-hub
 
-## Current Status: In Progress (Phases 0 and 1 complete; Phase 2 next)
+## Current Status: In Progress (Phases 0 and 1 complete; Phase 2 in progress)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
-| 2. Session runtime and chat | Not Started | — | — |
+| 2. Session runtime and chat | In Progress | 2026-12-07 | Broken into steps 2.0–2.6 (agent-hub) and K1–K2 (k3s-cluster) in plan.md; 2.0 (this breakdown) in review |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
@@ -73,3 +73,19 @@
 
   Renovate's GitHub App may need agent-hub added to its installation.
 - Next: Phase 2 (session runtime and chat).
+- 2026-12-07: Phase 2 planned as PR-sized steps in plan.md (2.0–2.6 in agent-hub, K1–K2 in
+  k3s-cluster). Decisions:
+  - New dependencies approved: client-go, coder/websocket, client_golang, react-markdown and
+    remark-gfm.
+  - The session image's toolchain stays minimal for now.
+  - The GitHub App is created now, for its bot identity only.
+  - The concurrency cap is 10 (not 4), and at the cap the longest-idle session is evicted.
+  - A generic allow/deny permission card ships in Phase 2.
+  - Token deltas are live-only, not persisted.
+  - Session state stays on the PVC.
+  - A baseline session NetworkPolicy ships in Phase 2.
+  - The controller listens on 3 ports: 8080 (UI), 8081 (sessions) and 9090 (metrics).
+  - `audit_events` starts now.
+
+  Before K2: create the GitHub App (its name and noreply address go in `GIT_BOT_*`) and the
+  Bitwarden value for K1. Next: 2.1 (schema and store) once this docs PR merges.

@@ -545,6 +545,7 @@ Steps, in order: 3.0 to 3.6 in agent-hub. G1 (GitHub UI, by me) any time before 
   - lets the Repository Admin role bypass it
 - Renovate automerges through PRs, so it keeps working. Releases push tags only, which the ruleset doesn't cover.
 - Repos: agent-hub, alert-agent, ansible-runner, hivemind, jackson-wearn, renovate-config, resume, workflows and world-clock. (dotfiles-coder left Renovate and the App at G1; renovate-config joined the App.)
+- jackson-wearn and resume get it without the PR rule (decided 2026-12-07): their workflows (`refresh-resume.yml`, `publish.yaml`) commit straight to main. A GitHub Actions bypass was rejected, because any workflow, including one an agent adds on its own branch, could then push to main.
 
 #### Phase 3 acceptance (live)
 - In a session with k3s-cluster cloned, each of these is refused with its reason shown, and has an audit row:

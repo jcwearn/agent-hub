@@ -1,13 +1,13 @@
 # Progress: agent-hub
 
-## Current Status: In Progress (Phases 0–2 complete; Phase 3 next)
+## Current Status: In Progress (Phases 0–2 complete; Phase 3 in progress)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
-| 3. Guardrails and credential isolation | Not Started | — | — |
+| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0 (this breakdown) in review |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
@@ -300,3 +300,29 @@
       1–9"). Their PVCs are collected after 30 days. The UI can't delete threads yet.
   - Next: Phase 3 (guardrails and credential isolation). It needs a step breakdown like Phase 2's
     before any code.
+- 2026-12-07: Phase 3 planned as PR-sized steps in plan.md: 3.0–3.6 in agent-hub, G1 (GitHub App
+  setup, in the GitHub UI), K1–K2 in k3s-cluster, and R1 (rulesets). Decisions:
+  - **Rulesets on public repos only.** On GitHub Free the API refuses rulesets and branch
+    protection on private repos (403), and 11 of the 20 registry repos are private. On those, the
+    proxy and the App's lack of `administration` are the only guards.
+  - **gh and git reach github-proxy through a forwarder in agent-host.** With `http_unix_socket`
+    in its config, gh sends plain HTTP over the socket with `Host: api.github.com` and github.com
+    paths. This was checked locally against a stub (`GET /user`, `POST /graphql`). git uses
+    `url.insteadOf` to a `127.0.0.1` port. The forwarder adds the session token, so no git or gh
+    config holds one.
+  - **New dependency approved:** `github.com/vektah/gqlparser/v2`, for parsing GraphQL mutations.
+    The rate limiter is hand-written.
+  - **The read-only cluster view moves into Phase 3:** kubectl, `view` plus read-only Flux CRDs,
+    a projected SA token, and egress to the API server. The rest of the toolchain waits for
+    Phase 4.
+  - **Rate limits cover the GitHub proxy too,** because the App's hourly quota is shared.
+  - **`managedSettings` is restrictive-only** (the SDK drops widening keys). It holds the deny
+    rules, and `autoMode` and plugins go in the flag-tier `settings`. The capability policy text
+    was corrected to match.
+  - **The registry is the App installation's repo list** until Phase 4 syncs it from
+    renovate.json.
+  - **Approval-tier requests are refused** with "needs in-UI approval" and audited as
+    `needs_approval`, until Phase 4's cards.
+
+  Next: 3.1 (GitHub App client, token minting, registry) once this docs PR merges. G1 can happen
+  any time. K1 stays a draft until the key is in Bitwarden.

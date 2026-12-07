@@ -1,34 +1,20 @@
-import { useState } from 'react'
 import { ShieldQuestion } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { decidePermission } from '@/lib/api'
 import type { Item } from '@/lib/transcript'
+import { rememberedRules } from './cards'
+import { useDecision } from './decision'
 
-type Permission = Extract<Item, { kind: 'permission' }>
+export type Permission = Extract<Item, { kind: 'permission' }>
 
 /** A tool call waiting for the user. The decision comes back on the event
  * stream, which is what closes the card. */
 export function PermissionCard({ threadId, item }: { threadId: number; item: Permission }) {
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { sending, error, decide } = useDecision(threadId, item.id)
   const open = !item.decision && !item.expired
-
-  const decide = async (allow: boolean) => {
-    setSending(true)
-    setError(null)
-    try {
-      await decidePermission(threadId, item.id, allow)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      setSending(false)
-    }
-  }
+  const rules = rememberedRules(item.suggestions)
 
   return (
-    <section
-      aria-label={`Permission request: ${item.toolName}`}
-      className={`rounded-md border p-3 text-sm ${open ? 'border-amber-500/60 bg-amber-500/5' : 'opacity-75'}`}
-    >
+    <CardFrame label={`Permission request: ${item.toolName}`} open={open}>
       <div className="flex items-center gap-2 font-medium">
         <ShieldQuestion className="size-4 shrink-0" aria-hidden />
         {item.title ?? `Allow ${item.toolName}?`}
@@ -40,27 +26,84 @@ export function PermissionCard({ threadId, item }: { threadId: number; item: Per
           : JSON.stringify(item.input, null, 2)}
       </pre>
       {open && (
-        <div className="mt-3 flex gap-2">
-          <Button size="sm" disabled={sending} onClick={() => decide(true)}>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button size="sm" disabled={sending} onClick={() => decide({ allow: true })}>
             Allow
           </Button>
-          <Button size="sm" variant="outline" disabled={sending} onClick={() => decide(false)}>
+          {rules.length > 0 && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={sending}
+              title={`For the rest of this session: ${rules.join(', ')}`}
+              onClick={() => decide({ allow: true, remember: true })}
+            >
+              Allow, don&apos;t ask again
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={sending}
+            onClick={() => decide({ allow: false })}
+          >
             Deny
           </Button>
         </div>
       )}
-      {item.decision && (
+      {open && rules.length > 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
-          {item.decision.allow ? 'Allowed' : 'Denied'}
-          {item.decision.by && ` by ${item.decision.by}`}
+          &ldquo;Don&apos;t ask again&rdquo; allows {rules.join(', ')} for the rest of this session.
         </p>
       )}
-      {item.expired && <p className="mt-2 text-xs text-muted-foreground">No longer waiting.</p>}
+      {item.decision && (
+        <Decided>
+          {item.decision.allow
+            ? item.decision.remember
+              ? "Allowed, and won't ask again this session"
+              : 'Allowed'
+            : 'Denied'}
+          {item.decision.by && ` by ${item.decision.by}`}
+        </Decided>
+      )}
+      <Footer expired={item.expired} error={error} />
+    </CardFrame>
+  )
+}
+
+/** The frame every permission-style card shares: highlighted while open. */
+export function CardFrame({
+  label,
+  open,
+  children,
+}: {
+  label: string
+  open: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <section
+      aria-label={label}
+      className={`rounded-md border p-3 text-sm ${open ? 'border-amber-500/60 bg-amber-500/5' : 'opacity-75'}`}
+    >
+      {children}
+    </section>
+  )
+}
+
+export function Decided({ children }: { children: React.ReactNode }) {
+  return <p className="mt-2 text-xs text-muted-foreground">{children}</p>
+}
+
+export function Footer({ expired, error }: { expired?: boolean; error: string | null }) {
+  return (
+    <>
+      {expired && <p className="mt-2 text-xs text-muted-foreground">No longer waiting.</p>}
       {error && (
         <p role="alert" className="mt-2 text-xs text-destructive">
           {error}
         </p>
       )}
-    </section>
+    </>
   )
 }

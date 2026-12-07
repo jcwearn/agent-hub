@@ -6,10 +6,14 @@ export interface Thread {
   title: string
   /** The pinned model; absent for agent-config's default. */
   model?: string
+  /** The permission mode the thread's sessions start in. */
+  mode: Mode
   createdBy: string
   createdAt: string
   updatedAt: string
 }
+
+export type Mode = 'default' | 'acceptEdits' | 'plan'
 
 export const MAX_TITLE_LENGTH = 200
 
@@ -89,16 +93,35 @@ export function setModel(threadId: number, model: string | null): Promise<Thread
   return request<Thread>('PATCH', `/api/threads/${threadId}/model`, { model })
 }
 
+/** Sets the thread's permission mode, and switches a running session to it. */
+export function setMode(threadId: number, mode: Mode): Promise<Thread> {
+  return request<Thread>('PATCH', `/api/threads/${threadId}/mode`, { mode })
+}
+
+/** An answer to a permission request. answers, mode and remember go only
+ * with allow. */
+export interface DecisionBody {
+  allow: boolean
+  /** Told to the model on a deny. */
+  message?: string
+  /** AskUserQuestion's answers, keyed by question text. */
+  answers?: Record<string, string>
+  /** The mode to switch to before the tool runs (approving a plan). */
+  mode?: Mode
+  /** Apply the request's suggested allow rules for the rest of the session. */
+  remember?: boolean
+}
+
 export function decidePermission(
   threadId: number,
   requestId: string,
-  allow: boolean,
-  message = '',
+  decision: DecisionBody,
 ): Promise<void> {
-  return command('POST', `/api/threads/${threadId}/permissions/${encodeURIComponent(requestId)}`, {
-    allow,
-    message,
-  })
+  return command(
+    'POST',
+    `/api/threads/${threadId}/permissions/${encodeURIComponent(requestId)}`,
+    decision,
+  )
 }
 
 export function stopSession(threadId: number): Promise<void> {

@@ -34,10 +34,22 @@ export type Item =
       input: Record<string, unknown>
       title?: string
       reason?: string
-      decision?: { allow: boolean; by: string; message?: string }
+      /** The SDK's suggested rules for "don't ask again". */
+      suggestions?: unknown[]
+      decision?: Decision
       expired?: boolean
     }
   | { kind: 'notice'; key: string; text: string; error?: boolean }
+
+/** A decided permission request, as the permission_decision event records it. */
+export interface Decision {
+  allow: boolean
+  by: string
+  message?: string
+  answers?: Record<string, string>
+  mode?: string
+  remember?: boolean
+}
 
 export interface ToolResult {
   text: string
@@ -66,6 +78,8 @@ export interface Transcript {
   streaming: string
   session: SessionState
   sessionReason?: string
+  /** The permission mode the session last reported; '' until it does. */
+  mode: string
   /** The running turn, if any. */
   turnId: number | null
   tasks: Task[]
@@ -77,6 +91,7 @@ export const emptyTranscript: Transcript = {
   items: [],
   streaming: '',
   session: 'none',
+  mode: '',
   turnId: null,
   tasks: [],
   rateLimits: {},
@@ -179,6 +194,7 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
     case 'agent_state': {
       const busy = p.turn !== 'idle' || (Array.isArray(p.tasks) && p.tasks.length > 0)
       t.session = busy ? 'running' : 'idle'
+      if (str(p.mode)) t.mode = str(p.mode)!
       const ids = Array.isArray(p.tasks)
         ? p.tasks.filter((x): x is string => typeof x === 'string')
         : []
@@ -195,25 +211,27 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
           input: obj(p.input),
           title: str(p.title),
           reason: str(p.reason),
+          suggestions: Array.isArray(p.suggestions) ? p.suggestions : undefined,
         },
       ])
       break
-    case 'permission_decision':
+    case 'permission_decision': {
+      const answers = obj(p.answers)
+      const decision: Decision = {
+        allow: p.allow === true,
+        by: str(p.by) ?? '',
+        message: str(p.message) || undefined,
+        answers: Object.keys(answers).length
+          ? Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, String(v)]))
+          : undefined,
+        mode: str(p.mode) || undefined,
+        remember: p.remember === true || undefined,
+      }
       setItems(t, (items) =>
-        items.map((it) =>
-          it.kind === 'permission' && it.id === p.id
-            ? {
-                ...it,
-                decision: {
-                  allow: p.allow === true,
-                  by: str(p.by) ?? '',
-                  message: str(p.message) || undefined,
-                },
-              }
-            : it,
-        ),
+        items.map((it) => (it.kind === 'permission' && it.id === p.id ? { ...it, decision } : it)),
       )
       break
+    }
     case 'policy_denied': {
       const command = str(obj(p.input).command)
       setItems(t, (items) => [
@@ -315,6 +333,9 @@ function sdk(t: Transcript, seq: number, m: Obj) {
       break
     }
     case 'system':
+      if ((m.subtype === 'init' || m.subtype === 'status') && str(m.permissionMode)) {
+        t.mode = str(m.permissionMode)!
+      }
       if (m.subtype === 'background_tasks_changed' && Array.isArray(m.tasks)) {
         const described = new Map<string, string>()
         for (const raw of m.tasks) {

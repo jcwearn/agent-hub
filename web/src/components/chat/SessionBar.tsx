@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import type { Mode } from '@/lib/api'
 import type { RateLimit, SessionState, Task } from '@/lib/transcript'
 
 /** Models offered in the picker. The empty value leaves agent-config's
@@ -11,6 +12,13 @@ const MODELS = [
   { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
   { value: 'claude-haiku-5-5', label: 'Haiku 5.5' },
   { value: 'claude-fable-5-2', label: 'Fable 5.2' },
+]
+
+/** Permission modes, as Claude Code names them. */
+const MODES: { value: Mode; label: string }[] = [
+  { value: 'default', label: 'Ask before edits' },
+  { value: 'acceptEdits', label: 'Accept edits' },
+  { value: 'plan', label: 'Plan mode' },
 ]
 
 const states: Record<SessionState, { label: string; dot: string }> = {
@@ -31,15 +39,20 @@ export function SessionBar({
   session,
   reason,
   model,
+  mode,
   rateLimits,
   onModel,
+  onMode,
   onStop,
 }: {
   session: SessionState
   reason?: string
   model: string
+  /** The session's reported mode, or the thread's when none is reported. */
+  mode: string
   rateLimits: Record<string, RateLimit>
   onModel: (model: string) => Promise<void>
+  onMode: (mode: Mode) => Promise<void>
   onStop: () => Promise<void>
 }) {
   const [error, setError] = useState<string | null>(null)
@@ -75,6 +88,19 @@ export function SessionBar({
       >
         {MODELS.some((m) => m.value === model) ? null : <option value={model}>{model}</option>}
         {MODELS.map((m) => (
+          <option key={m.value} value={m.value}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="Permission mode"
+        className="h-7 rounded-md border border-input bg-background px-2"
+        value={mode}
+        onChange={(e) => void attempt(() => onMode(e.target.value as Mode))()}
+      >
+        {MODES.some((m) => m.value === mode) ? null : <option value={mode}>{mode}</option>}
+        {MODES.map((m) => (
           <option key={m.value} value={m.value}>
             {m.label}
           </option>

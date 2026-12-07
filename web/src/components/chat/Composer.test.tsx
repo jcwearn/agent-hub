@@ -15,6 +15,17 @@ describe('Composer', () => {
     expect((box as HTMLTextAreaElement).value).toBe('')
   })
 
+  it('while a plan waits, sends feedback to keep planning', async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    render(<Composer busy planOpen onSend={onSend} onInterrupt={vi.fn()} />)
+    const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
+    expect(box.placeholder).toBe('Reply to keep planning…')
+    expect(screen.queryByRole('button', { name: 'Interrupt and send' })).toBeNull()
+    await userEvent.type(box, 'Smaller steps')
+    await userEvent.click(screen.getByRole('button', { name: 'Keep planning' }))
+    expect(onSend).toHaveBeenCalledWith('Smaller steps')
+  })
+
   it('keeps Shift+Enter as a newline and refuses a blank message', async () => {
     const onSend = vi.fn()
     render(<Composer busy={false} onSend={onSend} onInterrupt={vi.fn()} />)

@@ -462,6 +462,8 @@
 - 2026-12-07: G1 done by the owner. The App is installed on 20 repos: dotfiles-coder is out (it also
   leaves Renovate, k3s-cluster #1315) and renovate-config is in. The key is in Bitwarden. gh can't
   see a private App or its installation, so the K2 deploy's registry log is the first check.
+  - For K2: `GITHUB_APP_ID=6104168` and `GITHUB_OWNER=jcwearn`, both plain env (the App ID is
+    public; only the private key is a secret).
 - 2026-12-07: K1 merged (k3s-cluster #1314), as a ready PR because the key already existed.
   - `agent-hub-github` is `SecretSynced` (1675 bytes).
   - `view` already includes `flux-view-flux-system` and the cert-manager and ESO view roles, so

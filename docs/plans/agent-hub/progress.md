@@ -1,12 +1,12 @@
 # Progress: agent-hub
 
-## Current Status: In Progress (Phases 0 and 1 complete; Phase 2 in progress)
+## Current Status: In Progress (Phases 0–2 complete; Phase 3 next)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
-| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 (#8), 2.1 (#9), 2.2 (#10, v0.3.0), 2.3 (#11), 2.4 (#12) and 2.5 (#13) merged; 2.6 chat UI in review |
+| 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
@@ -266,3 +266,37 @@
 
   Next: K1 (k3s-cluster secret, RBAC and NetworkPolicy; draft until the Bitwarden value exists),
   then K2 after the release this PR triggers.
+- 2026-12-07: Phase 2 complete. 2.6 merged (#15, v0.7.0). In k3s-cluster, K1 (#1312) added the
+  Claude token ExternalSecret, the controller and session service accounts and RBAC, and the
+  network policies. K2 (#1313) deployed 0.7.0 with the session image, the bot identity, the token
+  file and a PodMonitor.
+  - GitHub App `agent-hub-jcwearn`, created with no permissions and not installed.
+    `GIT_BOT_NAME=agent-hub-jcwearn[bot]`,
+    `GIT_BOT_EMAIL=366170138+agent-hub-jcwearn[bot]@users.noreply.github.com`.
+  - Live acceptance, run through a port-forward with the auth header:
+    - Two sessions ran at once on different nodes.
+    - Interrupting `sh -c 'while :; do :; done'` ended the turn as interrupted in about 3s. The
+      loop was gone afterwards, with no zombies; tini is PID 1.
+    - All sessions were reaped about 15 minutes after their last turn, audited as
+      "idle for more than 15m0s".
+    - Resuming a stopped thread started a new pod on the same PVC, and the agent recalled the
+      earlier turn and the file it wrote.
+    - The 11th session evicted the longest-idle one, audited as "stopped to make room for
+      thread 12".
+    - The session pod has no `CLAUDE_CODE_OAUTH_TOKEN` and no `/var/run/claude`, and its
+      `ANTHROPIC_AUTH_TOKEN` is the session token. A stopped session's token gets 401 from the
+      proxy. Proxy logs show method, path, status and thread only.
+    - `git config user.email` in the pod is the bot's noreply address.
+  - Things worth knowing:
+    - The RBAC differs from the plan: there's no pod get or watch (the controller polls), and
+      Secrets need `list`, for the startup cleanup.
+    - Reloader on the controller is limited to the SSO and database Secrets. Token rotation
+      relies on the proxy re-reading the file, because a restart would cut every session.
+    - Read-only Bash such as `ls` runs without a card. Anything else, including commands with
+      `${...}`, raises a permission card.
+    - `CLAUDE_TOKEN_ISSUED` is a date, so the token's age counts from midnight UTC.
+    - The session image has no `ps`; read `/proc` to inspect processes.
+    - Threads 2–12 are leftover test threads ("Phase 2 acceptance A/B" and "Phase 2 eviction
+      1–9"). Their PVCs are collected after 30 days. The UI can't delete threads yet.
+  - Next: Phase 3 (guardrails and credential isolation). It needs a step breakdown like Phase 2's
+    before any code.

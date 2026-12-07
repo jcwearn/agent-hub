@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestAuthFromEnvFailsClosed(t *testing.T) {
@@ -35,6 +36,49 @@ func TestRunUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"nope"}, {"controller", "extra"}} {
 		if got := run(args); got != 2 {
 			t.Errorf("run(%q) = %d, want 2", args, got)
+		}
+	}
+}
+
+func TestSessionsFromEnv(t *testing.T) {
+	if _, on, err := sessionsFromEnv(func(string) string { return "" }); on || err != nil {
+		t.Errorf("no SESSION_IMAGE: on = %v, err = %v; want off", on, err)
+	}
+
+	base := map[string]string{
+		"SESSION_IMAGE": "ghcr.io/jcwearn/agent-hub-session:1.0.0",
+		"GIT_BOT_NAME":  "agent-hub[bot]",
+		"GIT_BOT_EMAIL": "1+agent-hub[bot]@users.noreply.github.com",
+	}
+	env := func(extra map[string]string) func(string) string {
+		return func(k string) string {
+			if v, ok := extra[k]; ok {
+				return v
+			}
+			return base[k]
+		}
+	}
+
+	cfg, on, err := sessionsFromEnv(env(nil))
+	if err != nil || !on {
+		t.Fatalf("defaults: on = %v, err = %v", on, err)
+	}
+	if cfg.Cap != 10 || cfg.Idle != 15*time.Minute || cfg.Namespace != "agent-hub" ||
+		cfg.ControllerURL != "http://agent-hub.agent-hub.svc:8081" || cfg.WorkspaceSize.String() != "10Gi" ||
+		cfg.StorageClass != "truenas-nfs-sandbox" || cfg.Retention != 30*24*time.Hour {
+		t.Errorf("defaults = %+v", cfg)
+	}
+
+	for name, extra := range map[string]map[string]string{
+		"no bot identity": {"GIT_BOT_NAME": ""},
+		"bad cap":         {"SESSION_CAP": "ten"},
+		"zero cap":        {"SESSION_CAP": "0"},
+		"bad duration":    {"SESSION_IDLE": "soon"},
+		"bad size":        {"SESSION_WORKSPACE_SIZE": "big"},
+		"bad URL":         {"SESSION_CONTROLLER_URL": "agent-hub:8081"},
+	} {
+		if _, _, err := sessionsFromEnv(env(extra)); err == nil {
+			t.Errorf("%s: no error", name)
 		}
 	}
 }

@@ -1,6 +1,6 @@
 # Progress: agent-hub
 
-## Current Status: In Progress (Phases 0–3 complete; Phase 4 next)
+## Current Status: In Progress (Phases 0–3 complete; Phase 4 in progress)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
@@ -8,7 +8,7 @@
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
-| 4. Claude Code parity | Not Started | — | — |
+| 4. Claude Code parity | In Progress | 2026-12-07 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster) |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
 | 7. Multi-agent orchestration | Not Started | — | — |
@@ -634,3 +634,23 @@
     verbs. All are left on; nothing conflicts so far. Revisit in Phase 4 if one gets in the way.
   - Next: Phase 4 (Claude Code parity). It needs a step breakdown in plan.md first, as Phases 2
     and 3 had.
+- 2026-12-07: Phase 4 planned as PR-sized steps in plan.md: 4.0–4.9 in agent-hub, and K1 (after
+  4.4), K2 (after 4.7) and K3 (after 4.9) in k3s-cluster. Decisions:
+  - **Approval-tier actions are asked first.** The PreToolUse hook recognises them (a push to a
+    branch that isn't `agent/*`, labels, `workflow_dispatch`, closing someone else's PR or issue)
+    and forces a card that says what will happen on GitHub. Approving writes a single-use grant
+    that expires after 10 minutes, and the github-proxy lets the matching request through. The
+    proxy still refuses a needs-approval request with no grant. Holding requests open was
+    rejected (Bash's 2-minute timeout), and so was refusing and then retrying (clunky).
+  - **Handoff cards don't block.** `request_user_action` returns at once, and the answer arrives
+    as a message.
+  - **Registry:** stays the App installation's repos. The renovate.json sync was dropped.
+  - **Toolchain:** go, python3, flux, kustomize, yq and tofu, plus kubeconform and kube-linter,
+    copied from digest-pinned images so Renovate bumps them.
+  - **Multi-repo:** Phase 0's layout (skill links, CLAUDE.md imports with a query restart), plus
+    `reloadSkills()`. The SDK's `register_repo_root` has no public method in 0.3.337.
+  - Attachments, the file browser and the diff view stay in Phase 4, as the last steps.
+  - New dependency approved with the plan: `zod`, direct in agent-host (already in the lockfile as
+    the SDK's peer).
+
+  Next: 4.1 (decisions that carry answers, and the permission mode) once this docs PR merges.

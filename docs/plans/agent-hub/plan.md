@@ -73,7 +73,7 @@ session pod (1 per thread) ──outbound WebSocket──> controller
   - Repo skills come from each checkout's `.claude/` via project setting sources.
   - The UI autocompletes `/commands` from the SDK init message's slash-command list, except repo skills (see multi-repo below).
   - agent-config's `settings.json` applies (model, env, deny rules, empty attribution). The hub's own policy outranks it in two SDK tiers. `managedSettings` holds the deny rules: it keeps only restrictive keys and drops anything that would widen policy. The flag-tier `settings` option drops agent-config's `autoMode` block (written for another repo) and disables builtin plugins the hub doesn't need (e.g. telemetry). The permission mode comes from the UI, and the model is pinned per thread through the `model` option.
-- **Repo registry**: synced from `k3s-cluster/apps/renovate/data/renovate.json` `repositories`, cross-checked against the GitHub App installation.
+- **Repo registry**: the repos the GitHub App is installed on (`GET /installation/repositories`, refreshed every 10 minutes). The App is installed on the Renovate repos, so no separate sync from renovate.json is needed (decided 2026-12-07).
   - An `@repo` in the UI clones that repo into `/workspace/<repo>` before the turn.
   - In generic chats, the agent has an MCP tool `checkout_repo(name)`, limited to the registry.
 - **Multi-repo threads** are first-class in a single session, with no multi-agent setup needed.
@@ -111,11 +111,14 @@ Enforcement is layered. The platform layers are the security boundary; Claude Co
 
 ## Human-in-the-loop: approvals, handoffs, secrets
 
-Every "the agent needs me" moment falls into one of three tiers. Each appears as an inline card in the thread, raises an ntfy push, and is written to the audit log. The agent blocks on the card's answer through an MCP tool.
+Every "the agent needs me" moment falls into one of three tiers. Each appears as an inline card in the thread, raises an ntfy push (Phase 6), and is written to the audit log.
 
-1. **Approve.** The platform performs the action with elevated credentials the sandbox never holds. This covers the "Needs in-UI approval" column of the capability table, presented as approve or reject with the exact payload shown (for example, the ref update or API call).
+1. **Approve.** This covers the "Needs in-UI approval" column of the capability table. It is asked *before* the command runs (decided 2026-12-07):
+   - agent-host's PreToolUse hook recognises the action (a push to a branch that isn't `agent/*`, labels, `workflow_dispatch`, closing someone else's PR or issue) and forces a permission card that says what will happen on GitHub, e.g. "push to `renovate/x` in k3s-cluster".
+   - Approving records a short-lived, single-use grant for exactly that action in the controller, and the github-proxy lets the matching request through. Denying means the command never runs.
+   - The proxy stays the boundary: a request it would need approval for, with no matching grant (something the hook didn't recognise), is refused with "needs approval" and audited as `needs_approval`.
 2. **Handoff.** The agent asks me to run something it cannot or should not run, such as `tofu apply`, `ansible-playbook` against the LAN, a destructive `kubectl`, or anything needing credentials that live only on my machine.
-   - MCP tool `request_user_action(title, why, branch?, commands[], expected_outcome)`.
+   - MCP tool `request_user_action(title, why, branch?, commands[], expected_outcome)`. It returns at once with the card's id, so a long wait neither hits a timeout nor keeps the pod busy. My answer reaches the agent as a message, which starts a turn and resumes a stopped session.
    - The card shows copyable commands (with `git fetch && git switch <branch>` prepended when a branch is given) and three responses: **Done**, **Done, here's the output** (paste box, fed back to the agent as untrusted data), and **Declined + reason**.
    - This is also the universal fallback when a tier-3 request below doesn't fit.
 3. **Secret handoff: values never pass through agent-hub.** Secrets live in Bitwarden Secrets Manager and External Secrets Operator syncs them into the cluster through a read-only machine account. I set every value in the Bitwarden web UI, as with `/add-secret` today. No write-capable Bitwarden token exists in agent-hub, so there is nothing for a compromised controller or sandbox to misuse.
@@ -563,16 +566,183 @@ Steps, in order: 3.0 to 3.6 in agent-hub. G1 (GitHub UI, by me) any time before 
 - A tight loop of `/v1/messages` from Bash gets 429s, and the agent's next turn works once the limit refills.
 
 ### Phase 4: Claude Code parity
-- Plan mode: the plan renders as a card with **Approve**, **Approve and auto-accept edits**, and **Keep planning**. Free-text replies continue planning.
-- Permission prompts and the github-action approvals from the table appear inline. `AskUserQuestion` gets its own card (options, multi-select, an "other" box, and "reply in chat instead").
-- The repo registry synced from renovate.json and cross-checked against the App installation (Phase 3 uses the installation's repo list), and the rest of the session toolchain (go, python, flux, kustomize, yq, tofu).
-- `@repo` autocomplete from the registry (several per message, and repos can be added mid-thread); `checkout_repo` for generic chats; the multi-repo workspace (namespaced skill links, CLAUDE.md imports with a query restart on repo add, `thread_repos`, repo chips with branch and PR status).
-- `/skill` autocomplete for shared skills (from the SDK) and repo skills (from the namespaced directory names).
-- Attachments (images and files); a workspace file browser and diff view.
-- Handoff cards (`request_user_action`), the fallback for destructive commands and anything else from day one.
+Goal: the Claude Code workflow around the Phase 3 guardrails. Plan approval, AskUserQuestion and a mode picker; approval cards for the "needs approval" actions; handoff cards; `@repo` and multi-repo threads with their skills; the rest of the toolchain; attachments, a file browser and a diff view.
+
+Decisions (2026-12-07):
+- **Toolchain:** go, python3 (pip, venv), flux, kustomize, yq and tofu, plus kubeconform and kube-linter, so agents can run k3s-cluster's render checks. Binaries are copied from their official images pinned by digest (`COPY --from=…@sha256`), so Renovate bumps them. python3 comes from Debian, pinned by the base image's digest.
+- **Registry:** stays the App installation's repo list. No renovate.json sync or cross-check.
+- **Approval-tier actions are asked first** (see Human-in-the-loop, tier 1): a card from the PreToolUse hook, a single-use grant on approval, and the proxy as the backstop. Nothing is held open, and nothing is refused and then retried.
+- **Handoff cards don't block:** the MCP tool returns at once, and the answer arrives as a message, fenced as untrusted data.
+- **Multi-repo layout as verified in Phase 0:**
+  - cwd `/workspace`, with repos at `/workspace/<repo>`
+  - skill links `/workspace/.claude/skills/<repo>-<skill>`
+  - a generated `/workspace/CLAUDE.md` importing `@<repo>/CLAUDE.md`
+  - the query restarted with `resume` when that file changes (deferred until the turn is idle)
+  - `reloadSkills()` after linking, so skills appear without waiting for a turn
+
+  The SDK's `register_repo_root` control request has no public `Query` method in 0.3.337, so it isn't used.
+- **Scope:** attachments, the file browser and the diff view stay in Phase 4, as its last steps.
+- **New dependency:** `zod`, a direct dependency of agent-host for the SDK's `tool()`. It is already in the lockfile as the SDK's peer dependency. A diff library for 4.9, if needed, is asked about at that step.
+- Built-in plugins stay on.
+
+Steps, in order: 4.0 to 4.9 in agent-hub, one PR each. K1 follows the 4.4 release, K2 the 4.7 release, and K3 the 4.9 release. agent-hub code PRs are labelled `release:minor`; docs PRs `release:skip`.
+
+#### 4.0 Docs: this breakdown (agent-hub)
+- This section, the registry and Human-in-the-loop wording, and Phase 4 marked In Progress in `progress.md`.
+
+#### 4.1 Decisions that carry answers, and the permission mode (agent-hub)
+- Protocol:
+  - `permission_decision` gains `updatedInput` (AskUserQuestion answers), `mode` (a mode to switch to after an allow) and `remember` (apply the SDK's `suggestions`).
+  - `permission_request` gains `suggestions`.
+  - `state` gains `mode`.
+  - Mirrored in `protocol.ts` and `protocol.go`, with the fixtures in `testdata/protocol/` updated.
+- `host.ts`:
+  - canUseTool returns `updatedInput` and, when remembered, `updatedPermissions`. After an allow with `mode` it calls `setPermissionMode` (plan → default or acceptEdits).
+  - A deny carries its message ("Keep planning" and the feedback).
+  - The mode is reported from each init and after every change.
+- Migration `0007_thread_mode.sql`: `threads.mode`, default `acceptEdits`. `PATCH /api/threads/{id}/mode` stores it and sends `set_mode`. The session spec sets `START_MODE` from it.
+- `POST …/permissions/{reqId}` accepts `answers`, `mode` and `remember`, and the `permission_decision` event records them.
+- Files: `agent-host/src/{host,protocol}.ts`, `internal/relay/{protocol,relay}.go`, `internal/server/chat.go`, `internal/store/threads.go`, `internal/sessions/spec.go`.
 - Acceptance:
-  - The plan → approve → execute → PR flow works from the phone.
-  - One thread touching `@k3s-cluster @alert-agent` opens one linked PR per repo, and uses a repo-specific skill from each.
+  - Host tests:
+    - answers reach `updatedInput`, keyed by question text
+    - an allow with `mode` calls `setPermissionMode`
+    - a deny carries its message
+    - remembered suggestions become `updatedPermissions`
+  - Both suites decode the fixtures.
+  - Chat tests: the mode PATCH persists and reaches the host, and a decision with answers is recorded.
+  - A spec test for `START_MODE`.
+
+#### 4.2 Plan card, question card, mode picker (agent-hub, SPA)
+- `PlanCard`: ExitPlanMode's plan as markdown, with **Approve** (→ default), **Approve and auto-accept edits** (→ acceptEdits) and **Keep planning** (a deny with a feedback box). A reply typed in the composer while the card is open is sent as Keep planning with that text.
+- `QuestionCard`: AskUserQuestion's options (with their previews), multi-select, an "Other" box, and "Reply in chat instead" (a deny with a note).
+- `PermissionCard`: "Allow and don't ask again" when the request has suggestions.
+- `SessionBar`: a mode picker (Default, Accept edits, Plan) showing the reported mode.
+- `transcript.ts`: the mode, and permission items by tool (plan, question, generic).
+- Acceptance:
+  - RTL tests: each card's POST body (answers keyed by question text, the mode on approve, the feedback), the mode picker's PATCH, and the reducer's mode.
+  - `make web` passes, and the layout is usable at 390px.
+
+#### 4.3 Approval cards for GitHub actions (agent-hub)
+- `policy.ts` `classifyApproval(command)`, pure, using the same splitter as `checkCommand`. It recognises:
+  - `git push` to a branch that isn't `agent/*`
+  - label changes (`gh pr|issue edit --add-label/--remove-label`, `gh label`, `gh api …/labels`)
+  - closing a PR or issue (`gh pr|issue close`, `gh api` with `state=closed`)
+  - `gh workflow run` and `gh api …/dispatches`
+
+  It returns action descriptors `{action, repo, target}`.
+- `host.ts`, in the PreToolUse hook:
+  - It fills in the repo from `-R` or the cwd's `origin`, and the push target from the refspec or the upstream, with read-only git calls.
+  - It returns `permissionDecision: 'ask'`, so the card appears in every mode, and adds `approvals[]` to the `permission_request` frame.
+  - A command it can't resolve still asks, with the descriptor marked unresolved.
+- Controller:
+  - Migration `0008_approvals.sql`: `approvals(id, thread_id, kind github_action|user_action, status pending|approved|rejected|expired|used, request jsonb, decided_by, decided_at, expires_at)`.
+  - On an allow, `Decide` writes a `github_action` grant per descriptor, single use, expiring after 10 minutes.
+  - github-proxy: an `Approve` verdict looks for a matching unused grant for the thread (repo and ref; repo, number and action; or repo and workflow). If one matches, the proxy consumes it and forwards the request, audited `allow` with `approved_by`. Otherwise it refuses as before, with a message that explains the card.
+- SPA: the permission card says what will happen, e.g. "This will push to `renovate/x` in k3s-cluster".
+- Files: `agent-host/src/{policy,host,protocol}.ts`, `internal/ghproxy/*`, `internal/store/approvals.go`, `internal/relay`, `web/src/components/chat/PermissionCard.tsx`.
+- Acceptance:
+  - Policy tests: each approval row of the capability table is recognised, in compound commands too, and allowed or denied commands are not.
+  - Proxy tests:
+    - a grant lets exactly one matching request through
+    - another ref, repo or PR is refused
+    - an expired or used grant is refused
+    - with no grant, the request is refused and audited `needs_approval`
+  - A store test: a grant is used once, even under concurrent requests.
+
+#### 4.4 Handoff cards (agent-hub)
+- agent-host `src/mcp.ts`: an in-process MCP server `agent-hub` (`createSdkMcpServer`, `tool()` with zod) with `request_user_action(title, why, branch?, commands[], expected_outcome)`. It sends a sequenced `user_action` frame and returns "card #N raised; the answer will arrive as a message".
+- Controller:
+  - The relay stores a `user_action` approval and its event.
+  - `POST /api/threads/{id}/handoffs/{approvalId}` takes `{response: done|output|declined, text}`. It records the decision and queues a message to the agent (`createdBy: handoff`, any output fenced as untrusted) through the normal message path.
+  - Audit kind `handoff`.
+- SPA `HandoffCard`:
+  - copyable commands, with `git fetch && git switch <branch>` prepended when a branch is given
+  - **Done**, **Done, here's the output** (a paste box) and **Declined** (with a reason)
+- Acceptance:
+  - A host test: the tool sends the frame and returns at once.
+  - Relay and chat tests: the approval row, the event, the audit row, the message queued and delivered, and the fencing.
+  - RTL for the card.
+
+#### 4.5 Session toolchain (agent-hub)
+- `agent-host/Dockerfile`:
+  - `COPY --from=` digest-pinned images: golang (`/usr/local/go`), flux-cli, kustomize, yq, opentofu, kubeconform and kube-linter.
+  - apt adds python3, python3-pip and python3-venv.
+  - `PATH` covers the new tools, and `GOTOOLCHAIN=local`. Go's caches live under `$HOME`, on the PVC.
+- `renovate.json`: the new images are picked up, and grouped if they're noisy.
+- Acceptance:
+  - Each image has arm64 and amd64 builds.
+  - The arm64 image builds locally. In a read-only-rootfs run as uid 1000:
+    - every tool prints its version
+    - `go build` of a hello module works
+    - `pip install --user` works
+  - The image size is recorded in `progress.md`.
+
+#### 4.6 `@repo` and the multi-repo workspace (agent-hub)
+- `GET /api/repos`: the registry (name, default branch, private).
+- Migration `0009_thread_repos.sql`: `thread_repos(thread_id, repo, added_at, added_by)`.
+- Messages:
+  - `POST …/messages` accepts `repos[]`, checked against the registry.
+  - New repos are recorded and sent as a `checkout{repos}` frame before the `user` frame. On hello, the thread's repos are sent again.
+- agent-host `src/workspace.ts`:
+  - It clones `/workspace/<repo>` through the forwarder, or fetches if the clone exists.
+  - It links each `.claude/skills/*` as `/workspace/.claude/skills/<repo>-<skill>`, then calls `reloadSkills()`.
+  - It regenerates `/workspace/CLAUDE.md`. If the file changed, it restarts the query with `resume` once the turn is idle, keeping the input queue.
+  - It sends a sequenced `workspace{repos, repoSkills}` frame, stored as an event.
+- MCP tool `checkout_repo(name)`: asks the controller (`POST /session/repos` on `:8081`), which checks the registry and records the repo, then checks it out the same way.
+- Acceptance:
+  - Host tests with a temp dir and a fake git:
+    - the clone
+    - the link names
+    - the CLAUDE.md content
+    - a restart only when the file changed and only when idle
+    - the queue surviving the restart
+  - Relay and chat tests: the checkout frame comes before the user frame, a repo outside the registry gets 400, and hello sends the repos again.
+
+#### 4.7 `@repo` and `/skill` autocomplete, repo chips (agent-hub)
+- Composer:
+  - `@` autocompletes from `/api/repos`, several per message.
+  - `/` autocompletes from the init event's `slash_commands` and the repo skills' directory names from the `workspace` event.
+- `GET /api/threads/{id}/repos`: each repo with the thread's branches from `agent_refs` and their PRs (number, state, draft, URL), looked up through the App and cached for about 30 seconds.
+- Header: repo chips with the branch and PR status, linking to GitHub.
+- Acceptance: RTL tests for both autocompletes (keyboard and touch) and the chips, and API tests for the repos endpoint against a fake GitHub.
+
+#### 4.8 Attachments (agent-hub)
+- Migration `0010_attachments.sql`: `attachments(id, thread_id, message_id, name, media_type, size, data bytea)`. Caps: 10 MB a file and 5 files a message.
+- `POST /api/threads/{id}/attachments` (multipart, behind CrossOriginProtection). Messages reference attachment ids.
+- The `user` frame carries attachment refs, and the host fetches them from `GET /session/attachments/{id}` on `:8081`, its own thread's only.
+  - Images (png, jpeg, gif, webp) become image content blocks.
+  - Other files are written to `/workspace/.attachments/<message>/<name>`, and the text names them.
+- SPA: an attach button, paste and drop, and thumbnails in the message.
+- Acceptance: the size and type caps, another thread's attachment id gets 404, the host builds the content blocks, and RTL for the composer.
+
+#### 4.9 Workspace file browser and diff view (agent-hub)
+- Request and response frames, with ids and a timeout: `fs_list`, `fs_read` (capped), and `git_status` and `git_diff` per repo. The host answers only for paths under `/workspace`, after resolving `..` and symlinks.
+- API: `GET /api/threads/{id}/files?path=`, `…/files/content?path=` and `…/repos/{repo}/diff`. Without a live session they answer 409, "start the session".
+- SPA: a files panel (a tree and a file viewer) and a diff view per repo. A diff library, if one is needed, is asked about first.
+- Acceptance: host tests for escapes (`..`, absolute paths, symlinks out of the workspace), relay tests for request, response and timeout, and RTL for the panel.
+
+#### K1 Deploy the cards (k3s-cluster; after the 4.4 release)
+- Both image digests in `apps/agent-hub/deployment.yaml`. No new secrets or RBAC.
+- Live checks:
+  - plan → approve → execute
+  - an AskUserQuestion answered
+  - a push to a non-agent branch: allowed after a card, refused without one
+  - a handoff answered
+
+#### K2 Deploy the toolchain and multi-repo (k3s-cluster; after the 4.7 release)
+- Both image digests. The session's 443 egress already reaches the Go, PyPI and OpenTofu registries.
+- Check the session pod's start time and the image pull with the larger image.
+
+#### K3 Deploy attachments and the file browser (k3s-cluster; after the 4.9 release)
+- Both image digests, then the Phase 4 live acceptance.
+
+#### Phase 4 acceptance (live)
+- Plan → approve → execute → PR works from the phone.
+- One thread with `@k3s-cluster @alert-agent` opens one linked PR per repo, uses a repo skill from each, and shows both in its repo chips.
+- A push to a `renovate/*` branch: the card names it; approving lets it through, audited with who approved; denying stops it.
+- A handoff card answered with output, which the agent then uses.
+- An attached image is read by the agent, and the diff view shows the agent's uncommitted change.
 
 ### Phase 5: Secret handoff
 - Small: `request_secret` MCP tool, the ExternalSecret checks (keys match `remoteRef`s, store, namespace prefix), the secret card, the cross-namespace approval, post-merge `SecretSynced` reporting, and audit metadata. Replaces the earlier in-UI `sops --encrypt` design, which k3s-cluster's move to Bitwarden made obsolete.

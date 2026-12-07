@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-host
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: agent-host
+  template:
+    metadata:
+      labels:
+        app: agent-host
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: setup
+          image: node:24.23.0-trixie@sha256:2d5b3bbabeb66d5e7085875cd770003ce5f8cb1fec00843ed6f48546a22cdc85
+          command: ["/bin/sh", "/config/scripts/setup.sh"]
+          env:
+            - name: HOME
+              value: /workspace/.home
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 250m, memory: 512Mi, ephemeral-storage: 1Gi }
+            limits: { cpu: "2", memory: 2Gi, ephemeral-storage: 4Gi }
+          volumeMounts: &mounts
+            - { name: workspace, mountPath: /workspace }
+            - { name: app, mountPath: /opt/app }
+            - { name: tools, mountPath: /opt/tools/bin }
+            - { name: tmp, mountPath: /tmp }
+            - { name: agent-host, mountPath: /config/agent-host, readOnly: true }
+            - { name: scripts, mountPath: /config/scripts, readOnly: true }
+      containers:
+        - name: agent-host
+          image: node:24.23.0-trixie@sha256:2d5b3bbabeb66d5e7085875cd770003ce5f8cb1fec00843ed6f48546a22cdc85
+          command: ["node", "/opt/app/main.ts"]
+          workingDir: /workspace
+          env:
+            - { name: HOME, value: /workspace/.home }
+            - { name: WORKSPACE, value: /workspace }
+            - { name: PATH, value: /opt/tools/bin:/usr/local/bin:/usr/bin:/bin }
+            - { name: DISABLE_AUTOUPDATER, value: "1" }
+            - { name: START_MODE, value: default }
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 10
+          securityContext: *restricted
+          resources:
+            requests: { cpu: 250m, memory: 512Mi, ephemeral-storage: 1Gi }
+            limits: { cpu: "2", memory: 4Gi, ephemeral-storage: 4Gi }
+          volumeMounts: *mounts
+      volumes:
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: workspace
+        - { name: app, emptyDir: {} }
+        - { name: tools, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+        - name: agent-host
+          configMap:
+            name: agent-host
+        - name: scripts
+          configMap:
+            name: spike-scripts

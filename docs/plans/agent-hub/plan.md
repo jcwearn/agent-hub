@@ -25,7 +25,7 @@ Browser (React SPA / PWA) ──SSE down, POST up──> controller (Go, 1 repli
                                                    │  Postgres (CNPG): threads, events, approvals, audit
                                                    │  k8s API: create/stop session pods + PVCs
                                                    │  github-proxy: policy-enforcing GitHub API + git smart-HTTP
-                                                   │  (later) anthropic credential proxy
+                                                   │  anthropic credential proxy (per-session tokens; the OAuth token stays here)
 session pod (1 per thread) ──outbound WebSocket──> controller
   agent-host (TS, Claude Agent SDK) + devbox toolchain, /workspace on PVC
 ```
@@ -43,6 +43,15 @@ session pod (1 per thread) ──outbound WebSocket──> controller
   - `permissionMode: 'plan'` and `setPermissionMode()`
   - `canUseTool`, which drives the UI's permission prompts and plan approval
   - hooks, `settingSources: ['user','project']` for skills, `includePartialMessages` for token streaming, and custom MCP tools
+  - `AskUserQuestion` through `canUseTool` too: the answers go back as `allow` with `updatedInput.answers`, keyed by question text
+  - background-task events (`task_started`, `task_notification`, `background_tasks_changed`) and `stopTask`
+  - `rate_limit_event`, which carries the subscription's five-hour and seven-day utilization
+
+  Behaviour the hub has to design for (all seen in Phase 0, `spike-findings.md`):
+  - A message sent during a turn joins that turn at the next tool boundary. The UI shows it as queued until delivered and offers "interrupt and send".
+  - Long commands become background tasks that outlive their turn and ignore Interrupt, and a finished task makes the agent start a turn on its own. The UI needs a running-tasks panel with Stop, and must handle turns nobody sent.
+  - `init` arrives on every turn with the current mode, skills and commands; treat it as the session's state snapshot.
+  - `total_cost_usd` is a cumulative list price. Show tokens and the `rate_limit_event` utilization instead, and pause automations near the limit.
 
   agent-host relays SDK messages to the controller and receives user messages, interrupts and approval decisions back. The pod dials out, so it needs no inbound ports.
 - **Session pods**, one per thread:
@@ -52,21 +61,27 @@ session pod (1 per thread) ──outbound WebSocket──> controller
     - The problem with the default `k8s-nfs` dataset is its 8-week weekly snapshot tier. Workspaces are high-churn scratch space (clones, `node_modules`, build output), so deleted workspaces would keep holding space in snapshots for up to 8 weeks.
     - The quota stops runaway agents from filling the shared pool.
     - Anything worth keeping is pushed to git, and transcripts live in Postgres, so a short snapshot tier is enough.
+    - The export maps all users to uid/gid 1000 (the pod's user), not root as `k8s-nfs` does. Under root mapping every file is owned by uid 0 and git refuses each repo as "dubious ownership" (Phase 0).
   - PVCs are garbage-collected 30 days after a thread is archived or goes idle. Deleting a PVC is a controller action and is recorded in the audit log.
   - Cap on concurrently active pods (default 4). Requests about 250m/512Mi, limits about 2 CPU/4Gi. Spread across the 3 nodes.
   - PSS `restricted`.
+  - agent-host runs under `tini` as PID 1: Node doesn't reap, so killed tool processes otherwise stay zombies.
+  - git identity: the session's gitconfig sets the GitHub App's bot name and noreply address. Without one, commits fail, and agent-config's rules stop the agent from inventing one.
 - **devbox image**: git, gh, node, go, python, jq, yq, kubectl, flux, kustomize and tofu. No sops: k3s-cluster keeps no secrets in git (Bitwarden + External Secrets since December 2026), and the two repos that still use SOPS (homeassistant-config, udm-pro) are decrypted only on my machine and in their own CI. Versions pinned and digest-pinned, bumped by Renovate. Pods cannot run Docker builds (no privileged mode); CI handles images.
 - **Skills and config**:
   - At pod start, `jcwearn/agent-config` is cloned into `~/.claude` (rules, skills, settings) at main HEAD.
   - Repo skills come from each checkout's `.claude/` via project setting sources.
-  - The UI autocompletes `/commands` from the SDK init message's slash-command list.
+  - The UI autocompletes `/commands` from the SDK init message's slash-command list, except repo skills (see multi-repo below).
+  - agent-config's `settings.json` applies (model, env, deny rules, empty attribution). The hub's own policy goes in the SDK's `managedSettings` so it outranks agent-config: the permission mode comes from the UI, agent-config's `autoMode` block (written for another repo) is dropped, the model is pinned per thread, and builtin plugins the hub doesn't need (e.g. telemetry) are disabled.
 - **Repo registry**: synced from `k3s-cluster/apps/renovate/data/renovate.json` `repositories`, cross-checked against the GitHub App installation.
   - An `@repo` in the UI clones that repo into `/workspace/<repo>` before the turn.
   - In generic chats, the agent has an MCP tool `checkout_repo(name)`, limited to the registry.
 - **Multi-repo threads** are first-class in a single session, with no multi-agent setup needed.
   - The agent's cwd is `/workspace`, and each repo is checked out at `/workspace/<repo>`.
   - Repos can be added several ways: multiple `@repo` mentions, mentions added mid-thread, or the agent calling `checkout_repo` when it decides it needs another one.
-  - At each turn, agent-host regenerates `/workspace/CLAUDE.md` with `@<repo>/CLAUDE.md` imports for every checked-out repo, and symlinks each repo's `.claude/skills/*` into `/workspace/.claude/skills/<repo>-<skill>`. All repos' instructions and skills are then live together, and duplicate names can't collide. Phase 0 verifies this against the SDK's own nested-directory discovery and uses the native behaviour if it is sufficient.
+  - The SDK does not discover nested repos' CLAUDE.md or skills (Phase 0: reading, editing and `cd` inside them loaded nothing). So when a repo is checked out, agent-host:
+    - symlinks each of its `.claude/skills/*` into `/workspace/.claude/skills/<repo>-<skill>`. The running session picks these up on the next turn (`commands_changed`), and the Skill tool invokes them by that directory name. The SDK's command list still shows the SKILL.md frontmatter name, so the UI builds repo-skill autocomplete from the directory names itself.
+    - adds `@<repo>/CLAUDE.md` to the generated `/workspace/CLAUDE.md`. Imports load only at session start, so adding a repo mid-thread restarts the SDK query with `resume`: a few seconds, no pod restart.
   - Branches and PRs are tracked per repo: `threads` ↔ `thread_repos(repo, branch, pr_number)`. The thread header shows repo chips with each repo's branch and PR status.
   - The github-proxy policy applies per repo, so an agent branch in repo A grants nothing in repo B.
   - Multi-agent (Phase 7) is for *parallelism*, not for spanning repos.
@@ -83,7 +98,7 @@ Enforcement is layered. The platform layers are the security boundary; Claude Co
 3. **Repo rulesets as a backstop**: default branches require a PR and block force-push and deletion. Agents cannot bypass them.
 4. **Claude Code settings** in the pod: deny rules and a PreToolUse hook refuse `gh pr merge`, `git push --force` to non-agent branches, `gh repo delete`, `gh api -X DELETE`, `kubectl get secret` and `helm get values|manifest` (the ServiceAccount cannot read Secrets anyway, and Helm keeps rendered Secrets in its release Secrets). This gives fast, clear refusals before a call reaches the proxy.
 5. **k8s**: PSS restricted; the ServiceAccount has only `view` and read-only CRDs, with no Secrets access. NetworkPolicy egress allows DNS, the controller, the API server and 443 to the internet; RFC1918, CGNAT and link-local ranges are blocked, so the pod cannot reach LAN services.
-6. **Anthropic token**: the spike (Phase 0) checks whether a controller-side credential proxy (`ANTHROPIC_BASE_URL`) works with the OAuth token, so the token never enters the pod. If it does not, the token is mounted only into agent-host's env (stripped from Bash-tool subprocess env via settings), with a token-age metric and a rotation runbook (edit the value in Bitwarden, force-sync the ExternalSecret; the same path medic's token uses). This residual risk is called out explicitly.
+6. **Anthropic token: credential proxy in the controller** (decided in Phase 0). The OAuth token is mounted only into the controller. Session pods get `ANTHROPIC_BASE_URL` pointing at the controller and, as `ANTHROPIC_AUTH_TOKEN`, a per-session bearer token (stored hashed). The proxy swaps it for the OAuth token, adds the `oauth-2025-04-20` beta, allows only `/v1/messages`, `count_tokens` and the CLI's `HEAD /api/hello`, and logs method, path and status only. Mounting the token in the pod was rejected: the SDK keeps it out of tool env vars, but Bash runs as the same user and can read whatever the CLI reads. Residual risk: a compromised agent can spend quota through its session token until the session stops or the token is revoked, but never sees the OAuth token. Rotation: edit the value in Bitwarden and force-sync the ExternalSecret (medic's path), with a token-age metric.
 
 | Allowed autonomously | Needs in-UI approval | Always denied |
 |---|---|---|
@@ -128,7 +143,8 @@ Later tables: `automations` and `automation_runs`.
 
 ## Phases
 
-### Phase 0: Spike: SDK in a restricted pod
+### Phase 0: Spike: SDK in a restricted pod (complete)
+Results: `docs/plans/agent-hub/spike-findings.md`. All checks ran on the cluster on 2026-12-06; the findings are folded into this plan. git and `gh` through a proxy stub were left to Phase 3, which builds the real github-proxy.
 - Run a throwaway agent-host on the devbox image in a PSS-restricted pod using the OAuth token. Verify:
   - streaming input, `interrupt()`, plan mode and ExitPlanMode via `canUseTool`
   - partial messages
@@ -142,7 +158,7 @@ Later tables: `automations` and `automation_runs`.
 - New repo: Go controller with `controller` and `migrate` subcommands, Vite/React/Tailwind/shadcn SPA embedded via `embed`, migrations, CI copied from medic (shared `jcwearn/workflows` go-ci, codegen check, image build, labelled release), and a Renovate entry.
 - k3s-cluster: `apps/agent-hub/` (use the `/add-app` skill) with:
   - `infrastructure/csi-driver-nfs/storageclass-sandbox.yaml` (`onDelete: delete`, share `/mnt/pool/k8s-nfs-sandbox`; follow how the Loki class was added in #999)
-  - truenas-infra (OpenTofu): the `k8s-nfs-sandbox` dataset, its refquota, its NFS export and a short snapshot tier in `snapshots.tf`. This PR has to land before the k3s-cluster PR.
+  - truenas-infra (OpenTofu): the `k8s-nfs-sandbox` dataset, its refquota, its NFS export (mapall to uid/gid 1000) and a short snapshot tier in `snapshots.tf`. This PR has to land before the k3s-cluster PR.
   - namespace, deployment, service, httproute and securitypolicy
   - CNPG postgresql with R2 backup on a free cron slot
   - ExternalSecrets through `/add-secret` (Claude token, GitHub App key, OIDC client secret; R2 backup credentials from `bitwarden-cloudflare`'s `shared.postgres-backup-r2.*`), with the Flux Kustomization depending on `external-secrets-store`; NetworkPolicy, RBAC (controller may create pods, PVCs and Secrets in its own namespace only)
@@ -151,19 +167,20 @@ Later tables: `automations` and `automation_runs`.
 
 ### Phase 2: Session runtime and chat
 - Session pod and PVC lifecycle (create, attach, idle-stop, resume, concurrency cap, crash detection).
-- agent-host with a WebSocket relay; events persisted and fanned out over SSE.
-- The UI shows a token-streaming chat with collapsible tool cards (Bash output, file diffs, reads), an interrupt button, a thread sidebar and a model picker.
-- Acceptance: two threads run at the same time in separate pods; Stop interrupts mid-tool; an idle thread resumes with its files intact.
+- agent-host with a WebSocket relay; events persisted and fanned out over SSE. agent-host runs under `tini`; the session gitconfig sets the bot identity.
+- The controller's Anthropic credential proxy with per-session tokens (capability policy item 6). It lands here, not in Phase 3, so no session ever runs with the token in its pod.
+- The UI shows a token-streaming chat with collapsible tool cards (Bash output, file diffs, reads), an interrupt button, a thread sidebar and a model picker; queued-message state; a running-tasks panel with Stop; agent-initiated turns; subscription usage from `rate_limit_event`.
+- Acceptance: two threads run at the same time in separate pods; Stop interrupts mid-tool and leaves no zombie process; an idle thread resumes with its files intact; no session pod's filesystem or env holds the OAuth token.
 
 ### Phase 3: Guardrails and credential isolation
-- github-proxy (REST, GraphQL and git smart-HTTP policy), the App installation and token minting, the Claude settings and PreToolUse hook, egress NetworkPolicy, the token approach chosen in Phase 0, and repo rulesets.
+- github-proxy (REST, GraphQL and git smart-HTTP policy), the App installation and token minting, the Claude settings (`managedSettings`) and PreToolUse hook, egress NetworkPolicy, per-session rate limits on the credential proxy, and repo rulesets.
 - Acceptance: a test suite of policy cases covers every row in the table, including `gh pr merge`, a GraphQL merge, `git push --delete` and a force-push to main. Each is refused and the refusal appears in the audit log. A real PR is opened end-to-end.
 
 ### Phase 4: Claude Code parity
 - Plan mode: the plan renders as a card with **Approve**, **Approve and auto-accept edits**, and **Keep planning**. Free-text replies continue planning.
-- Permission prompts and the github-action approvals from the table appear inline.
-- `@repo` autocomplete from the registry (several per message, and repos can be added mid-thread); `checkout_repo` for generic chats; the multi-repo workspace (CLAUDE.md imports, namespaced skill links, `thread_repos`, repo chips with branch and PR status).
-- `/skill` autocomplete for shared and repo skills.
+- Permission prompts and the github-action approvals from the table appear inline. `AskUserQuestion` gets its own card (options, multi-select, an "other" box, and "reply in chat instead").
+- `@repo` autocomplete from the registry (several per message, and repos can be added mid-thread); `checkout_repo` for generic chats; the multi-repo workspace (namespaced skill links, CLAUDE.md imports with a query restart on repo add, `thread_repos`, repo chips with branch and PR status).
+- `/skill` autocomplete for shared skills (from the SDK) and repo skills (from the namespaced directory names).
 - Attachments (images and files); a workspace file browser and diff view.
 - Handoff cards (`request_user_action`), the fallback for destructive commands and anything else from day one.
 - Acceptance:

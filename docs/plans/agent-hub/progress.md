@@ -1,10 +1,10 @@
 # Progress: agent-hub
 
-## Current Status: In Progress
+## Current Status: In Progress (Phase 0 complete; Phase 1 next)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
-| 0. Spike: SDK in a restricted pod | Not Started | — | Waiting on a dedicated Claude token (see handoff notes) |
+| 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Not Started | — | — |
 | 2. Session runtime and chat | Not Started | — | — |
 | 3. Guardrails and credential isolation | Not Started | — | — |
@@ -18,6 +18,22 @@
   unchanged), React + TS SPA, NFS PVC per thread on a dedicated `truenas-nfs-sandbox` class,
   read-only cluster view for sandboxes, UI at `agents.${DOMAIN}`.
 - Phase 0 uses its own Claude token, separate from medic's: generate it with `claude setup-token`
-  and keep it out of git until the spike namespace's SOPS secret exists.
-- Next: Phase 0 spike: a throwaway agent-host (TypeScript, Claude Agent SDK) in `spike/`, run in a
-  PSS-restricted pod in a throwaway namespace. Record the findings in `docs/plans/agent-hub/spike-findings.md`.
+  and keep it out of git. The spike namespace isn't run by Flux, so it is a hand-made Secret (`spike/README.md`); the real deployment uses an ExternalSecret.
+- 2026-12-03: Spike written. `spike/base` holds the agent-host (SDK 0.3.335, Node 24, run as `.ts`
+  with no build), the cred-proxy and the init script; `spike/overlays/{direct,proxy}` are the two
+  token experiments. Type-checked and smoke-tested locally; the init script has not yet run in a
+  container.
+- Next: apply `spike/overlays/direct`, create the secret, and work through the checks in
+  `spike-findings.md`; then the `proxy` overlay. Record the token-handling decision, and fold any
+  plan changes into plan.md (candidate: the SDK's `sessionStore` option for session persistence).
+- 2026-12-06: Phase 0 complete. All 13 checks ran on the cluster (`direct`, then `proxy`), plus the
+  AskUserQuestion card. Decision: controller-side credential proxy with per-session bearer tokens,
+  built in Phase 2. Findings folded into plan.md: the sandbox export maps users to uid 1000; `tini`
+  as PID 1; a bot git identity per session; repo skills via namespaced symlinks (autocomplete from
+  directory names) and CLAUDE.md imports with a query restart on repo add; queued messages,
+  background tasks and agent-initiated turns in the UI; usage from `rate_limit_event`; hub policy
+  in `managedSettings`.
+- The `agent-hub-spike` namespace is deleted (pod, PVC and the token Secret). The spike token itself
+  is still valid: revoke it in claude.ai settings, or keep it for Phase 2 in Bitwarden.
+- Next: Phase 1 (skeleton and deploy). It starts with the truenas-infra PR for the `k8s-nfs-sandbox`
+  dataset, which must land before the k3s-cluster PR.

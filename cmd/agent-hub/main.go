@@ -26,6 +26,7 @@ import (
 
 	"github.com/jcwearn/agent-hub/internal/broker"
 	"github.com/jcwearn/agent-hub/internal/credproxy"
+	"github.com/jcwearn/agent-hub/internal/ghproxy"
 	"github.com/jcwearn/agent-hub/internal/github"
 	"github.com/jcwearn/agent-hub/internal/relay"
 	"github.com/jcwearn/agent-hub/internal/server"
@@ -90,14 +91,15 @@ func runController(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var gh *github.Client
 	if ghOn {
 		app, err := github.New(ghCfg.App)
 		if err != nil {
 			return err
 		}
-		registry := github.NewRegistry(app, reg)
+		gh = &github.Client{App: app, Tokens: github.NewTokens(app, reg), Registry: github.NewRegistry(app, reg)}
 		g.Go(func() error {
-			registry.Run(ctx, ghCfg.Refresh)
+			gh.Registry.Run(ctx, ghCfg.Refresh)
 			return nil
 		})
 		slog.Info("GitHub App on", "app", ghCfg.App.AppID)
@@ -107,7 +109,7 @@ func runController(ctx context.Context) error {
 
 	opts := authFromEnv(os.Getenv)
 	if sessionsOn {
-		chat, sessionHandler, err := startSessions(ctx, g, sessCfg, st, reg)
+		chat, sessionHandler, err := startSessions(ctx, g, sessCfg, st, reg, gh)
 		if err != nil {
 			return err
 		}
@@ -127,8 +129,9 @@ func runController(ctx context.Context) error {
 // startSessions starts the session manager, and returns the chat API's
 // dependencies and the handler for session pods' port. That port has no UI
 // authentication: each request carries its session's bearer token. It
-// serves the relay's WebSocket and the credential proxy.
-func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, st *store.Store, reg *prometheus.Registry) (*server.Chat, http.Handler, error) {
+// serves the relay's WebSocket, the credential proxy and, when the GitHub
+// App is configured (gh is not nil), the github-proxy.
+func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, st *store.Store, reg *prometheus.Registry, gh *github.Client) (*server.Chat, http.Handler, error) {
 	proxyCfg, err := proxyFromEnv(os.Getenv)
 	if err != nil {
 		return nil, nil, err
@@ -153,6 +156,15 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 	mux := http.NewServeMux()
 	mux.Handle("/anthropic/", http.StripPrefix("/anthropic", proxy))
 	mux.Handle("GET /session/ws", rel)
+	if gh != nil {
+		gp := ghproxy.New(ghproxy.Config{
+			API: &url.URL{Scheme: "https", Host: "api.github.com"},
+			Git: &url.URL{Scheme: "https", Host: "github.com"},
+			Bot: cfg.GitBotName,
+		}, gh, st, reg)
+		mux.Handle("/github/", http.StripPrefix("/github", gp))
+		slog.Info("github-proxy on", "bot", cfg.GitBotName)
+	}
 	return &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b},
 		sessions.Authenticate(st, mgr.Heartbeat, mux), nil
 }

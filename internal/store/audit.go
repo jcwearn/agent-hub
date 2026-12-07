@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // AuditEvent is one entry in the append-only audit log. ThreadID is nil for
@@ -36,4 +38,19 @@ func (s *Store) Audit(ctx context.Context, e AuditEvent) (AuditEvent, error) {
 		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, at`,
 		e.Actor, e.ThreadID, e.Kind, e.Target, e.Decision, e.Payload).Scan(&e.ID, &e.At)
 	return e, err
+}
+
+// AuditForThread returns a thread's audit events, oldest first.
+func (s *Store) AuditForThread(ctx context.Context, threadID int64) ([]AuditEvent, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, at, actor, thread_id, kind, target, decision, payload
+		FROM audit_events WHERE thread_id = $1 ORDER BY id`, threadID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (AuditEvent, error) {
+		var e AuditEvent
+		err := row.Scan(&e.ID, &e.At, &e.Actor, &e.ThreadID, &e.Kind, &e.Target, &e.Decision, &e.Payload)
+		return e, err
+	})
 }

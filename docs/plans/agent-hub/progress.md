@@ -7,7 +7,7 @@
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
-| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.1 merged (#17, #18); 3.2 in review |
+| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.2 merged (#17–#19); 3.3 in review |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
@@ -403,3 +403,59 @@
     tricks). A deliberately broken alias check made those cases fail, so they do test it.
 
   Next: 3.3 (the github-proxy handler).
+- 2026-12-07: 3.3 (github-proxy handler). `ghproxy.Proxy` sits on `:8081` under `/github/`, behind
+  `sessions.Authenticate`. It's on when both sessions and the GitHub App are configured, and the
+  bot login comes from `GIT_BOT_NAME`. No new dependencies. Routes:
+  - `/api/…`: REST, as gh sends it to api.github.com.
+  - `/graphql`: POST only.
+  - `/git/{owner}/{repo}[.git]/{info/refs,git-upload-pack,git-receive-pack}`.
+
+  Choices that differ from plan.md:
+  - The audit actor is `session:<id>`, with `thread_id` set, rather than `thread:<id>`, so a row
+    names the exact pod. Kinds are `github.rest`, `github.graphql` and `github.git`. Targets look
+    like `POST /repos/o/r/pulls`, `mutation a,b` and `push o/r refs/heads/x`. The payload holds
+    the reason, the repos, the session, the mutation names, and a ref's old and new values.
+  - A created `agent/*` ref is recorded once GitHub shows it at the pushed commit (up to 5
+    tries), rather than by parsing receive-pack's side-band response. A push GitHub rejects
+    records nothing.
+  - gh sends every request over its socket, including the Actions-log redirect to blob storage.
+    So the proxy follows a redirect from the API to another https host itself, with no
+    credentials.
+
+  Tokens:
+  - Write tokens are minted only for the decision's repos.
+  - REST reads use a read token for the repo. Reads outside `/repos/` and GraphQL queries use a
+    read token over the registry.
+  - git uses Basic `x-access-token`, and the receive-pack advertisement needs write.
+
+  What reaches GitHub:
+  - Only allowlisted request headers. Cookies, method overrides, `X-Forwarded-*` and the
+    session's token are dropped.
+  - Escaped paths and queries arrive unchanged.
+
+  Refusals:
+  - REST and GraphQL answer 403 with `{"message": "agent-hub policy: …"}`, which gh prints.
+    Approval-tier requests say "needs approval in the agent-hub UI, which is not available yet".
+  - A refused push reads its whole body, then answers in receive-pack's own format. Every ref
+    is `ng`, so a single refused ref blocks the whole push. With side-band, the reasons also go
+    to band 2, which git prints as `remote:`.
+  - A push request without `report-status` gets a 403.
+  - Signed pushes and malformed command lists are refused.
+  - gzip push bodies are decompressed for the check and forwarded decompressed.
+  - git's lone-flush credential probe passes through.
+
+  Store:
+  - Migration `0006_agent_refs.sql`: repo lower-cased, ref constrained to `refs/heads/agent/%`,
+    and an FK to threads.
+  - `RecordAgentRef` moves an existing ref to the thread recording it. The policy allows that
+    only for a ref with no owner, or the same owner.
+  - `AuditForThread` (oldest first) is added, for tests and for Phase 6's audit page.
+
+  `github.Client` adds `IssueAuthor`, `Node` and `RefSHA`:
+  - `Node` uses `RepositoryNode` and gives a bot author the REST spelling, `name[bot]`.
+  - `RefSHA` counts only an exact ref match.
+
+  Metric: `agent_hub_github_proxy_decisions_total{kind,verdict}`. Logs record the kind, target,
+  verdict, reason and thread, and never a token or a body (a test checks this).
+
+  Next: 3.4 (session wiring: forwarder, git/gh config, kubectl).

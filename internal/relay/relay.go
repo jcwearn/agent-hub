@@ -35,6 +35,8 @@ const (
 	EventPermissionRequest = "permission_request"
 	// EventPermissionDecision is the user's answer to one.
 	EventPermissionDecision = "permission_decision"
+	// EventPolicyDenied is a tool call agent-host's policy refused.
+	EventPolicyDenied = "policy_denied"
 	// EventAgentError is the SDK session failing; the pod exits after it.
 	EventAgentError = "agent_error"
 )
@@ -67,6 +69,7 @@ type Store interface {
 	AppendEvent(ctx context.Context, threadID int64, turnID *int64, kind string, payload json.RawMessage) (store.Event, error)
 	AppendHostEvent(ctx context.Context, sessionID, seq int64, turnID *int64, kind string, payload json.RawMessage) (*store.Event, error)
 	AckHostFrame(ctx context.Context, sessionID, seq int64) (bool, error)
+	Audit(ctx context.Context, e store.AuditEvent) (store.AuditEvent, error)
 }
 
 // Relay holds the live connections, one per thread.
@@ -252,6 +255,8 @@ func (c *conn) handle(ctx context.Context, f up) error {
 			err = c.event(ctx, f.Seq, EventPermissionRequest, permissionRequest{
 				ID: f.ID, ToolName: f.ToolName, Input: capPayload(f.Input), Title: f.Title, Reason: f.Reason,
 			})
+		case "policy_denied":
+			err = c.policyDenied(ctx, f)
 		case "error":
 			slog.Warn("relay: agent-host reported an error", "thread", c.sess.ThreadID, "err", f.errorText())
 			err = c.event(ctx, f.Seq, EventAgentError, map[string]string{"message": f.errorText()})
@@ -262,6 +267,40 @@ func (c *conn) handle(ctx context.Context, f up) error {
 		c.acked = f.Seq
 	}
 	return c.write(ctx, ackFrame{Type: "ack", Seq: f.Seq})
+}
+
+// policyDenied records a refusal in the audit log, then the transcript. A
+// failure between the two closes the connection and the host resends the
+// frame, so the audit row may be written twice but is never missing.
+func (c *conn) policyDenied(ctx context.Context, f up) error {
+	thread := c.sess.ThreadID
+	payload, err := json.Marshal(map[string]any{
+		"session": c.sess.ID, "tool": f.ToolName, "reason": f.Reason, "input": capPayload(f.Input),
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := c.r.store.Audit(ctx, store.AuditEvent{
+		Actor:    fmt.Sprintf("session:%d", c.sess.ID),
+		ThreadID: &thread,
+		Kind:     "hook",
+		Target:   f.Rule,
+		Decision: "deny",
+		Payload:  payload,
+	}); err != nil {
+		return err
+	}
+	slog.Info("relay: policy refused a tool call", "thread", thread, "tool", f.ToolName, "rule", f.Rule)
+	return c.event(ctx, f.Seq, EventPolicyDenied, policyDenied{
+		ToolName: f.ToolName, Input: capPayload(f.Input), Rule: f.Rule, Reason: f.Reason,
+	})
+}
+
+type policyDenied struct {
+	ToolName string          `json:"toolName"`
+	Input    json.RawMessage `json:"input"`
+	Rule     string          `json:"rule"`
+	Reason   string          `json:"reason"`
 }
 
 type permissionRequest struct {

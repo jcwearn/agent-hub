@@ -483,6 +483,31 @@ func TestAgentStartedTurnAndControls(t *testing.T) {
 		t.Errorf("decision = %+v", decision)
 	}
 
+	// A policy refusal: audited, and in the transcript.
+	h.up(t, map[string]any{
+		"type": "policy_denied", "toolName": "Bash", "input": map[string]any{"command": "cd x && gh pr merge 1"},
+		"rule": "gh-pr-merge", "reason": "agent-hub policy: agents never merge pull requests.",
+	})
+	var denied struct{ ToolName, Rule, Reason string }
+	_ = json.Unmarshal(live.expect(t, relay.EventPolicyDenied)[0].stored().Payload, &denied)
+	if denied.ToolName != "Bash" || denied.Rule != "gh-pr-merge" || !strings.Contains(denied.Reason, "never merge") {
+		t.Errorf("policy_denied event = %+v", denied)
+	}
+	audit, err := r.st.AuditForThread(ctx, r.thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hooks []store.AuditEvent
+	for _, a := range audit {
+		if a.Kind == "hook" {
+			hooks = append(hooks, a)
+		}
+	}
+	if len(hooks) != 1 || hooks[0].Target != "gh-pr-merge" || hooks[0].Decision != "deny" || !strings.HasPrefix(hooks[0].Actor, "session:") ||
+		!strings.Contains(string(hooks[0].Payload), "gh pr merge 1") {
+		t.Errorf("hook audit rows = %+v", hooks)
+	}
+
 	// The model: stored on the thread and sent to the session.
 	if code, body := r.call(t, http.MethodPatch, "/model", `{"model":"claude-opus-5-5"}`); code != http.StatusOK || !strings.Contains(body, "claude-opus-5-5") {
 		t.Fatalf("set model = %d %s", code, body)

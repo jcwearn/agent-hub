@@ -214,6 +214,19 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
         ),
       )
       break
+    case 'policy_denied': {
+      const command = str(obj(p.input).command)
+      setItems(t, (items) => [
+        ...items,
+        {
+          kind: 'notice',
+          key: `p${e.seq}`,
+          text: `Blocked ${command ? `\`${command}\`` : (str(p.toolName) ?? 'a tool call')}: ${str(p.reason) ?? str(p.rule) ?? ''}`,
+          error: true,
+        },
+      ])
+      break
+    }
     case 'agent_error':
       setItems(t, (items) => [
         ...items,

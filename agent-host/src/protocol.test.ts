@@ -35,6 +35,7 @@ const exemplars: Record<UpFrame['type'], UpFrame> = {
     title: '',
     reason: '',
   },
+  policy_denied: { type: 'policy_denied', seq: 0, toolName: '', input: {}, rule: '', reason: '' },
   error: { type: 'error', seq: 0, message: '' },
 }
 

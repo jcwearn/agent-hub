@@ -26,6 +26,7 @@ type up struct {
 	Input      json.RawMessage `json:"input"`
 	Title      string          `json:"title"`
 	Reason     string          `json:"reason"`
+	Rule       string          `json:"rule"`
 }
 
 // parseUp decodes and checks a frame from agent-host.
@@ -48,6 +49,8 @@ func parseUp(raw []byte) (up, error) {
 		ok = f.Seq > 0 && f.MessageID > 0
 	case "permission_request":
 		ok = f.Seq > 0 && f.ID != "" && f.ToolName != "" && isObject(f.Input)
+	case "policy_denied":
+		ok = f.Seq > 0 && f.ToolName != "" && f.Rule != "" && isObject(f.Input)
 	case "error":
 		var s string
 		ok = f.Seq > 0 && json.Unmarshal(f.Message, &s) == nil

@@ -71,6 +71,9 @@ func TestPodSpec(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, env[k].Value, v)
 		}
 	}
+	if _, ok := env["GITHUB_PROXY_URL"]; ok {
+		t.Error("GITHUB_PROXY_URL set without the github-proxy")
+	}
 	if _, ok := env["MODEL"]; !ok {
 		t.Error("MODEL missing")
 	}
@@ -87,6 +90,30 @@ func TestPodSpec(t *testing.T) {
 	}
 	if claim := spec.Volumes[0].PersistentVolumeClaim; claim == nil || claim.ClaimName != "thread-4" {
 		t.Errorf("workspace volume = %+v", spec.Volumes[0])
+	}
+}
+
+func TestGitHubWiring(t *testing.T) {
+	cfg := testConfig()
+	cfg.GitHubOwner = "octo-cat"
+	env := map[string]string{}
+	for _, e := range buildPod(cfg, 4, 9, "x", "").Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	if env["GITHUB_PROXY_URL"] != "http://agent-hub.agent-hub.svc:8081/github" || env["GITHUB_OWNER"] != "octo-cat" {
+		t.Errorf("env = %v", env)
+	}
+}
+
+func TestKubeViewMountsTheToken(t *testing.T) {
+	cfg := testConfig()
+	cfg.KubeView = true
+	p := buildPod(cfg, 4, 9, "session-4-abcdef", "")
+	if a := p.Spec.AutomountServiceAccountToken; a == nil || !*a {
+		t.Error("KubeView on, but the ServiceAccount token is not mounted")
+	}
+	if p.Spec.ServiceAccountName != "agent-hub-session" {
+		t.Errorf("serviceAccountName = %q", p.Spec.ServiceAccountName)
 	}
 }
 

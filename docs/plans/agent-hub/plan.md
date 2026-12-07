@@ -93,7 +93,7 @@ session pod (1 per thread) ──outbound WebSocket──> controller
 ## Capability policy (what agents can and cannot do)
 
 Enforcement is layered. The platform layers are the security boundary; Claude Code permission rules are only UX and a second line of defense.
-1. **Credential isolation**: no GitHub token in the pod. `git` and `gh` go through **github-proxy**: `url.insteadOf` for git, and `GH_HOST` pointing at the proxy's `/api/v3` and GraphQL endpoints. The proxy holds the App credentials and checks every REST method+path, every GraphQL mutation name, and the ref updates in each git push. Every decision is written to the audit log.
+1. **Credential isolation**: no GitHub token in the pod. `git` and `gh` go through **github-proxy**, by way of a forwarder in agent-host: git uses it as the HTTP proxy for the owner's repos, and gh uses its unix socket (see Phase 3). The proxy holds the App credentials and checks every REST method+path, every GraphQL mutation name, and the ref updates in each git push. Every decision is written to the audit log.
 2. **GitHub App permissions**: contents, pull_requests, issues and workflows write; actions read/write for re-runs; checks read. No administration, secrets or members permissions.
 3. **Repo rulesets as a backstop**: default branches require a PR and block force-push and deletion. Agents cannot bypass them. GitHub Free allows rulesets (and branch protection) only on public repos, so only the public registry repos have one; on the private repos, layers 1 and 2 are the only guards.
 4. **Claude Code settings** in the pod: deny rules (in the SDK's `managedSettings`, which accepts only restrictive keys) and a PreToolUse hook refuse `gh pr merge`, `git push --force` to non-agent branches, `gh repo delete`, `gh api -X DELETE`, `kubectl get secret` and `helm get values|manifest` (the ServiceAccount cannot read Secrets anyway, and Helm keeps rendered Secrets in its release Secrets). This gives fast, clear refusals before a call reaches the proxy.
@@ -364,7 +364,7 @@ Steps, in order: 2.0 to 2.6 in agent-hub. K1 can land any time; it stays a draft
 Goal: agents can push and open PRs, but only through a policy-enforcing github-proxy in the controller, which alone holds the GitHub App key. Around it: Claude settings and a PreToolUse hook, a read-only cluster view, rate limits on both proxies, and repo rulesets.
 
 Decisions (2026-12-07):
-- **Transport: a forwarder in agent-host.** gh's `http_unix_socket` setting sends plain HTTP over a unix socket with `Host: api.github.com` and github.com paths (checked locally: `GET /user`, `POST /graphql`). So gh needs no GHES host and no TLS. agent-host serves that socket for gh, and `127.0.0.1` TCP for git (through `url.insteadOf`). It forwards both to the controller's `:8081` with the session token, so no token is written to any git or gh config.
+- **Transport: a forwarder in agent-host.** gh's `http_unix_socket` setting sends plain HTTP over a unix socket with `Host: api.github.com` and github.com paths (checked locally: `GET /user`, `POST /graphql`). So gh needs no GHES host and no TLS. agent-host serves that socket for gh, and `127.0.0.1` TCP for git, as git's HTTP proxy for the owner's repos. It forwards both to the controller's `:8081` with the session token, so no token is written to any git or gh config.
 - **New dependency:** `github.com/vektah/gqlparser/v2` (parser only) finds every mutation field in a GraphQL request, through aliases, fragments and multiple operations. The rate limiter is a small hand-written token bucket, so it needs no dependency.
 - **Registry for now:** the repos the App is installed on (`GET /installation/repositories`, refreshed periodically). It's installed on exactly the Renovate repos. Syncing from renovate.json and cross-checking come with `@repo` in Phase 4.
 - **The "Needs in-UI approval" column:** the policy returns `approve`. Until Phase 4 adds the cards, the proxy refuses those requests with "needs in-UI approval" and audits them as `needs_approval`.
@@ -373,7 +373,7 @@ Decisions (2026-12-07):
 - **`managedSettings` is restrictive-only:** the SDK drops keys that would widen policy. Deny rules go there; `autoMode` and plugins go in the flag-tier `settings` option.
 - **The read-only cluster view is in Phase 3:**
   - kubectl in the session image
-  - `agent-hub-session` bound to `view` and to read-only Flux CRDs, with no Secrets
+  - `agent-hub-session` bound to `view`, which on this cluster already includes the Flux, cert-manager and External Secrets read roles, with no Secrets
   - a projected SA token
   - session egress to the API server
 
@@ -391,7 +391,7 @@ Steps, in order: 3.0 to 3.6 in agent-hub. G1 (GitHub UI, by me) any time before 
   - The installation id is discovered with `GET /app/installations`, not configured.
 - `Tokens`: a cache keyed by (repo set, permission set), refreshed 5 minutes before expiry. A token is always narrowed to the request's repo, and to read or write permissions.
 - `Registry`: the installation's repos, refreshed every 10 minutes (`GITHUB_REGISTRY_REFRESH`), with `Contains(owner/repo)`.
-- Config: `GITHUB_APP_ID` and `GITHUB_APP_KEY_FILE`, re-read when the file changes, like the Claude token. Unset, the GitHub proxy is off and the controller warns, so a deployment without the key keeps working.
+- Config: `GITHUB_APP_ID`, `GITHUB_APP_KEY_FILE` and (from 3.4) `GITHUB_OWNER`, the key re-read when the file changes, like the Claude token. Unset, the GitHub proxy is off and the controller warns, so a deployment without the key keeps working.
 - Metrics: token mints, cache hits, registry size.
 - Acceptance, against an httptest GitHub:
   - JWT claims, signed with a test key
@@ -409,8 +409,7 @@ Steps, in order: 3.0 to 3.6 in agent-hub. G1 (GitHub UI, by me) any time before 
 #### K1 GitHub key, session view RBAC, session egress (k3s-cluster; draft until the Bitwarden value exists)
 - `/add-secret agent-hub/agent-hub-github`: key `private-key` from `agent-hub.agent-hub-github.private-key`.
 - `rbac.yaml`:
-  - A ClusterRoleBinding of `agent-hub-session` to `view`.
-  - A ClusterRole with get/list/watch on the Flux CRD groups (kustomize, helm and source toolkit).
+  - A ClusterRoleBinding of `agent-hub-session` to `view`. `view` already includes the Flux CRDs' read roles, so no extra ClusterRole is needed.
   - No Secrets. Widen on a Forbidden, not in anticipation.
 - `networkpolicy.yaml`: session egress adds the nodes' 6443, the same ipBlocks as the controller. The controller's existing 443 egress already reaches GitHub.
 - Acceptance:
@@ -486,16 +485,16 @@ Steps, in order: 3.0 to 3.6 in agent-hub. G1 (GitHub UI, by me) any time before 
 #### 3.4 Session wiring: forwarder, git/gh config, kubectl (agent-hub)
 - agent-host `src/ghforward.ts`:
   - `/tmp/gh.sock` maps `api.github.com` paths to `CONTROLLER_URL/github/api` and `/github/graphql`.
-  - `127.0.0.1:7071` maps `/{owner}/{repo}.git/…` to `/github/git/…`.
+  - `127.0.0.1:7071` is git's HTTP proxy for `http://github.com/`, and maps `http://github.com/{owner}/{repo}/…` to `/github/git/…`.
   - Both add `Authorization: Bearer $SESSION_TOKEN` and stream both ways.
 - `entrypoint.sh`:
   - The agent-config fetch ignores git's global config, so it stays direct and unauthenticated.
   - Then it writes:
-    - `url."http://127.0.0.1:7071/".insteadOf` for `https://github.com/` and `git@github.com:`
+    - `url."http://github.com/$GITHUB_OWNER/".insteadOf` for the owner's https and SSH URLs, and `http.http://github.com/.proxy` set to the forwarder. Remotes still read as github.com, which gh needs to find the repo. Other owners' repos are fetched directly, without credentials.
     - gh's `config.yml` with `http_unix_socket: /tmp/gh.sock`
     - `GH_TOKEN`, as a placeholder the proxy replaces
 - Dockerfile: kubectl, pinned and checksum-verified like gh.
-- `internal/sessions/spec.go`: with `SESSION_KUBE_VIEW=true`, a projected SA token (1h, rotated by the kubelet); otherwise as today.
+- `internal/sessions/spec.go`: with `SESSION_KUBE_VIEW=true`, a projected SA token (1h, rotated by the kubelet); otherwise as today. `GITHUB_PROXY_URL` and `GITHUB_OWNER` are set only when the GitHub App is configured.
 - Acceptance:
   - Node tests: the forwarder's path mapping and token injection.
   - A spec test for the token flag.
@@ -533,7 +532,7 @@ Steps, in order: 3.0 to 3.6 in agent-hub. G1 (GitHub UI, by me) any time before 
 
 #### K2 Deploy Phase 3 (k3s-cluster; after the 3.6 release)
 - New digests for both images.
-- `GITHUB_APP_ID` and `GITHUB_APP_KEY_FILE`, with the `agent-hub-github` key mounted as a file in the controller only.
+- `GITHUB_APP_ID`, `GITHUB_OWNER` and `GITHUB_APP_KEY_FILE`, with the `agent-hub-github` key mounted as a file in the controller only.
 - `SESSION_KUBE_VIEW=true`.
 - Rate-limit env, if not the defaults.
 - Acceptance: Flux reconciles, and the controller logs that the GitHub proxy is on and how many repos the registry holds.
@@ -545,7 +544,7 @@ Steps, in order: 3.0 to 3.6 in agent-hub. G1 (GitHub UI, by me) any time before 
   - blocks deletion and non-fast-forward pushes
   - lets the Repository Admin role bypass it
 - Renovate automerges through PRs, so it keeps working. Releases push tags only, which the ruleset doesn't cover.
-- Repos: agent-hub, alert-agent, ansible-runner, dotfiles-coder, hivemind, jackson-wearn, resume, workflows and world-clock.
+- Repos: agent-hub, alert-agent, ansible-runner, hivemind, jackson-wearn, renovate-config, resume, workflows and world-clock. (dotfiles-coder left Renovate and the App at G1; renovate-config joined the App.)
 
 #### Phase 3 acceptance (live)
 - In a session with k3s-cluster cloned, each of these is refused with its reason shown, and has an audit row:

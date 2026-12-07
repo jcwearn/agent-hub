@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -102,7 +103,8 @@ func runController(ctx context.Context) error {
 			gh.Registry.Run(ctx, ghCfg.Refresh)
 			return nil
 		})
-		slog.Info("GitHub App on", "app", ghCfg.App.AppID)
+		sessCfg.GitHubOwner = ghCfg.Owner
+		slog.Info("GitHub App on", "app", ghCfg.App.AppID, "owner", ghCfg.Owner)
 	} else {
 		slog.Warn("GITHUB_APP_ID and GITHUB_APP_KEY_FILE are not set: agents have no GitHub access")
 	}
@@ -194,7 +196,13 @@ func proxyFromEnv(getenv func(string) string) (credproxy.Config, error) {
 type githubConfig struct {
 	App     github.Config
 	Refresh time.Duration
+	// Owner is the account the App is installed on. Session pods send git for
+	// its repos through the github-proxy; other repos they reach directly,
+	// without credentials.
+	Owner string
 }
+
+var githubLogin = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
 // githubFromEnv reads the GitHub App's configuration. It is on when both the
 // App ID and its key file are set; one without the other is a mistake.
@@ -207,6 +215,10 @@ func githubFromEnv(getenv func(string) string) (githubConfig, bool, error) {
 	if id == "" || keyFile == "" {
 		return githubConfig{}, false, errors.New("GITHUB_APP_ID and GITHUB_APP_KEY_FILE must be set together")
 	}
+	owner := strings.TrimSpace(getenv("GITHUB_OWNER"))
+	if !githubLogin.MatchString(owner) {
+		return githubConfig{}, false, fmt.Errorf("GITHUB_OWNER must be the GitHub account the App is installed on, not %q", owner)
+	}
 	if _, err := strconv.ParseInt(id, 10, 64); err != nil {
 		return githubConfig{}, false, fmt.Errorf("GITHUB_APP_ID %q is not a number", id)
 	}
@@ -214,7 +226,7 @@ func githubFromEnv(getenv func(string) string) (githubConfig, bool, error) {
 	if err != nil || refresh <= 0 {
 		return githubConfig{}, false, fmt.Errorf("GITHUB_REGISTRY_REFRESH must be a positive duration")
 	}
-	return githubConfig{App: github.Config{AppID: id, KeyFile: keyFile}, Refresh: refresh}, true, nil
+	return githubConfig{App: github.Config{AppID: id, KeyFile: keyFile}, Refresh: refresh, Owner: owner}, true, nil
 }
 
 func envOrFrom(getenv func(string) string, key, fallback string) string {
@@ -262,6 +274,13 @@ func sessionsFromEnv(getenv func(string) string) (sessions.Config, bool, error) 
 		SilenceTimeout: duration("SESSION_SILENCE_TIMEOUT", "2m"),
 		Retention:      duration("PVC_RETENTION", "720h"),
 		Interval:       duration("SESSION_RECONCILE_INTERVAL", "15s"),
+	}
+	switch v := strings.TrimSpace(getenv("SESSION_KUBE_VIEW")); v {
+	case "", "false":
+	case "true":
+		cfg.KubeView = true
+	default:
+		errs = append(errs, fmt.Errorf("SESSION_KUBE_VIEW must be true or false, not %q", v))
 	}
 	var err error
 	if cfg.WorkspaceSize, err = resource.ParseQuantity(or("SESSION_WORKSPACE_SIZE", "10Gi")); err != nil {

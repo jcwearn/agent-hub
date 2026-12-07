@@ -64,6 +64,13 @@ type Config struct {
 	Retention time.Duration
 	// Interval is how often pods are reconciled with the sessions table.
 	Interval time.Duration
+	// GitHubOwner, when set, is the account whose repos session pods reach
+	// through the controller's github-proxy. Unset, the proxy is off and pods
+	// get no GitHub wiring.
+	GitHubOwner string
+	// KubeView mounts the session ServiceAccount's token, for the read-only
+	// cluster view its RBAC grants. Off, session pods have no API access.
+	KubeView bool
 }
 
 func (c Config) relayURL() string {
@@ -73,6 +80,11 @@ func (c Config) relayURL() string {
 		u.Scheme = "ws"
 	}
 	return u.JoinPath("session", "ws").String()
+}
+
+func (c Config) githubURL() string {
+	u, _ := url.Parse(c.ControllerURL)
+	return u.JoinPath("github").String()
 }
 
 func (c Config) proxyURL() string {

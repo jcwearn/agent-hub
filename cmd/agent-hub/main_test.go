@@ -65,7 +65,7 @@ func TestSessionsFromEnv(t *testing.T) {
 	}
 	if cfg.Cap != 10 || cfg.Idle != 15*time.Minute || cfg.Namespace != "agent-hub" ||
 		cfg.ControllerURL != "http://agent-hub.agent-hub.svc:8081" || cfg.WorkspaceSize.String() != "10Gi" ||
-		cfg.StorageClass != "truenas-nfs-sandbox" || cfg.Retention != 30*24*time.Hour {
+		cfg.StorageClass != "truenas-nfs-sandbox" || cfg.Retention != 30*24*time.Hour || cfg.KubeView {
 		t.Errorf("defaults = %+v", cfg)
 	}
 
@@ -76,9 +76,25 @@ func TestSessionsFromEnv(t *testing.T) {
 		"bad duration":    {"SESSION_IDLE": "soon"},
 		"bad size":        {"SESSION_WORKSPACE_SIZE": "big"},
 		"bad URL":         {"SESSION_CONTROLLER_URL": "agent-hub:8081"},
+		"bad kube view":   {"SESSION_KUBE_VIEW": "yes"},
 	} {
 		if _, _, err := sessionsFromEnv(env(extra)); err == nil {
 			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestSessionsKubeView(t *testing.T) {
+	env := map[string]string{
+		"SESSION_IMAGE": "ghcr.io/jcwearn/agent-hub-session:1.0.0",
+		"GIT_BOT_NAME":  "agent-hub[bot]",
+		"GIT_BOT_EMAIL": "1+agent-hub[bot]@users.noreply.github.com",
+	}
+	for v, want := range map[string]bool{"": false, "false": false, "true": true, "\ttrue\n": true} {
+		env["SESSION_KUBE_VIEW"] = v
+		cfg, _, err := sessionsFromEnv(func(k string) string { return env[k] })
+		if err != nil || cfg.KubeView != want {
+			t.Errorf("SESSION_KUBE_VIEW=%q: KubeView = %v, err = %v", v, cfg.KubeView, err)
 		}
 	}
 }
@@ -110,12 +126,14 @@ func TestGitHubFromEnv(t *testing.T) {
 		wantErr bool
 	}{
 		{"nothing set is off", nil, false, false},
-		{"both set", map[string]string{"GITHUB_APP_ID": " 123 ", "GITHUB_APP_KEY_FILE": "/k"}, true, false},
+		{"all set", map[string]string{"GITHUB_APP_ID": " 123 ", "GITHUB_APP_KEY_FILE": "/k", "GITHUB_OWNER": "octo-cat"}, true, false},
+		{"no owner", map[string]string{"GITHUB_APP_ID": "123", "GITHUB_APP_KEY_FILE": "/k"}, false, true},
+		{"bad owner", map[string]string{"GITHUB_APP_ID": "123", "GITHUB_APP_KEY_FILE": "/k", "GITHUB_OWNER": "o/../x"}, false, true},
 		{"id alone", map[string]string{"GITHUB_APP_ID": "123"}, false, true},
 		{"key alone", map[string]string{"GITHUB_APP_KEY_FILE": "/k"}, false, true},
-		{"id not a number", map[string]string{"GITHUB_APP_ID": "agent-hub", "GITHUB_APP_KEY_FILE": "/k"}, false, true},
-		{"bad refresh", map[string]string{"GITHUB_APP_ID": "1", "GITHUB_APP_KEY_FILE": "/k", "GITHUB_REGISTRY_REFRESH": "soon"}, false, true},
-		{"zero refresh", map[string]string{"GITHUB_APP_ID": "1", "GITHUB_APP_KEY_FILE": "/k", "GITHUB_REGISTRY_REFRESH": "0s"}, false, true},
+		{"id not a number", map[string]string{"GITHUB_APP_ID": "agent-hub", "GITHUB_APP_KEY_FILE": "/k", "GITHUB_OWNER": "o"}, false, true},
+		{"bad refresh", map[string]string{"GITHUB_APP_ID": "1", "GITHUB_APP_KEY_FILE": "/k", "GITHUB_OWNER": "o", "GITHUB_REGISTRY_REFRESH": "soon"}, false, true},
+		{"zero refresh", map[string]string{"GITHUB_APP_ID": "1", "GITHUB_APP_KEY_FILE": "/k", "GITHUB_OWNER": "o", "GITHUB_REGISTRY_REFRESH": "0s"}, false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -123,7 +141,7 @@ func TestGitHubFromEnv(t *testing.T) {
 			if on != tt.wantOn || (err != nil) != tt.wantErr {
 				t.Fatalf("on = %v, err = %v", on, err)
 			}
-			if on && (cfg.App.AppID != "123" || cfg.App.KeyFile != "/k" || cfg.Refresh != 10*time.Minute) {
+			if on && (cfg.App.AppID != "123" || cfg.App.KeyFile != "/k" || cfg.Refresh != 10*time.Minute || cfg.Owner != "octo-cat") {
 				t.Errorf("cfg = %+v", cfg)
 			}
 		})

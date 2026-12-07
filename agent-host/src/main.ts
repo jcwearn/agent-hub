@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { query, type PermissionMode } from '@anthropic-ai/claude-agent-sdk'
+import { Forwarder } from './ghforward.ts'
 import { Host } from './host.ts'
 import { Relay } from './relay.ts'
 
@@ -76,6 +77,18 @@ process.on('SIGTERM', () => {
   relay.stop()
   process.exit(0)
 })
+
+// gh and git reach GitHub only through the controller's github-proxy; the
+// entrypoint points them here. Without GITHUB_PROXY_URL they reach nothing.
+const githubProxy = process.env.GITHUB_PROXY_URL
+if (githubProxy) {
+  await new Forwarder({
+    proxyUrl: githubProxy,
+    token,
+    socketPath: process.env.GH_SOCKET ?? '/tmp/gh.sock',
+    gitPort: Number(process.env.GIT_PROXY_PORT ?? 7071),
+  }).start()
+}
 
 relay.start()
 try {

@@ -7,7 +7,7 @@
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
-| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.2 merged (#17–#19); 3.3 in review |
+| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.3 merged (#17–#20); G1 done; K1 merged (k3s-cluster #1314); 3.4 in review |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
@@ -459,3 +459,48 @@
   verdict, reason and thread, and never a token or a body (a test checks this).
 
   Next: 3.4 (session wiring: forwarder, git/gh config, kubectl).
+- 2026-12-07: G1 done by the owner. The App is installed on 20 repos: dotfiles-coder is out (it also
+  leaves Renovate, k3s-cluster #1315) and renovate-config is in. The key is in Bitwarden. gh can't
+  see a private App or its installation, so the K2 deploy's registry log is the first check.
+  - For K2: `GITHUB_APP_ID=6104168` and `GITHUB_OWNER=jcwearn`, both plain env (the App ID is
+    public; only the private key is a secret).
+- 2026-12-07: K1 merged (k3s-cluster #1314), as a ready PR because the key already existed.
+  - `agent-hub-github` is `SecretSynced` (1675 bytes).
+  - `view` already includes `flux-view-flux-system` and the cert-manager and ESO view roles, so
+    no extra ClusterRole.
+  - `can-i` as `agent-hub-session`: no for Secrets (list and get), create pods, exec and deleting
+    Kustomizations; yes for listing pods, `pods/log`, Kustomizations and ExternalSecrets.
+- 2026-12-07: 3.4 (session wiring) in review.
+  - `agent-host/src/ghforward.ts` is started by `main.ts` before the relay when `GITHUB_PROXY_URL`
+    is set. gh's unix socket (`/tmp/gh.sock`, 0600) takes only `Host: api.github.com`, and maps
+    `/graphql` to the proxy's GraphQL route and everything else to `/api/…`. The git port
+    (`127.0.0.1:7071`) takes only absolute-form smart-HTTP for `http://github.com/{o}/{r}/…`.
+    Both drop the client's Authorization, cookies and hop-by-hop headers, add the session token,
+    pass paths through unchanged and stream both ways.
+  - **A change from the plan, found in a local container test:** a plain `url.insteadOf` to
+    `127.0.0.1` makes `git remote -v` show 127.0.0.1, and gh then refuses every repo command
+    ("none of the git remotes … point to a known GitHub host"). It also sent every public clone
+    to the proxy, including Claude Code's own `anthropics/claude-plugins-official` marketplace
+    fetch at startup, which the registry refuses. So instead:
+    - Only the owner's repos are rewritten, from `https://github.com/$GITHUB_OWNER/` (and the
+      SSH forms) to `http://github.com/$GITHUB_OWNER/`.
+    - `http.http://github.com/.proxy` points at the forwarder.
+    - Remotes still read as github.com, and other owners' repos go direct and unauthenticated,
+      as in 0.7.
+  - The controller needs `GITHUB_OWNER` (required with `GITHUB_APP_ID`) and passes it, with
+    `GITHUB_PROXY_URL`, to pods only when the App is configured. Without it, pods get no GitHub
+    wiring and behave as 0.7 does.
+  - `entrypoint.sh` clears its GitHub settings and writes them again on every start, so a
+    restart leaves no duplicates (checked on a persistent volume). The agent-config fetch runs
+    with `GIT_CONFIG_GLOBAL=/dev/null`.
+  - `SESSION_KUBE_VIEW=true` sets `automountServiceAccountToken`, a kubelet-projected,
+    rotating token.
+  - The image adds kubectl 1.36.6 (the cluster's version), checksum-verified like gh.
+  - Container check, against a stub controller that records requests:
+    - `gh api user`, `gh api graphql` and `gh pr list`, from an SSH-form remote, reach
+      `/github/api` and `/github/graphql` with the session bearer.
+    - Clone and push reach `/github/git/…`, and the stub's 403 message prints as `remote:`.
+    - `git ls-remote` for anthropics/claude-code goes direct.
+    - Neither `~/.gitconfig` nor gh's config holds a token.
+  - Next: 3.5 (managed settings and the PreToolUse hook). The plugin marketplace fetch above is
+    direct and unauthenticated, so 3.5 can decide on plugins without it blocking anything.

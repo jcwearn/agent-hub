@@ -6,7 +6,7 @@
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
-| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 (#8), 2.1 (#9), 2.2 (#10, v0.3.0), 2.3 (#11) and 2.4 (#12) merged; 2.5 relay and chat API in review |
+| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 (#8), 2.1 (#9), 2.2 (#10, v0.3.0), 2.3 (#11), 2.4 (#12) and 2.5 (#13) merged; 2.6 chat UI in review |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
@@ -236,3 +236,33 @@
   - The chat endpoints answer 503 when sessions are off.
 
   Next: 2.6 (chat UI, and delete `spike/`).
+- 2026-12-07: 2.6 (chat UI). New: `web/src/lib/transcript.ts`, `web/src/lib/events.ts` and
+  `web/src/components/chat/`. Also adds react-markdown and remark-gfm (approved in the plan), and
+  deletes `spike/` along with its README row and lint and format ignores.
+
+  How it works:
+  - The transcript is a pure reducer over the event stream, so a reload (a replay from seq 0) and
+    a live view end up the same. A stored event at or below the last seq seen is ignored.
+  - `useThreadEvents` uses EventSource, which reconnects with `Last-Event-ID` on its own. If
+    EventSource gives up, the hook reopens it after 5s with `?after=<last seq>`.
+  - Session state comes from the events: `session` events (starting, stopped, crashed) and
+    `agent_state` (running or idle). A pending permission card expires when its turn or session
+    ends.
+  - Sub-agent messages and deltas (those with `parent_tool_use_id` set) are left out. A sub-agent
+    shows as its tool card.
+  - Edit and Write diffs show the old text as removed lines and the new text as added lines, with
+    no line matching.
+  - Usage comes from the latest `rate_limit_event` per window (5h and 7d). The SDK doesn't
+    document units, so `utilization` over 1 is read as a percent, and `resetsAt` under 1e12 as
+    seconds. Check against real events in K2.
+  - The model picker offers Default, Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.2, plus the
+    thread's current model if it's something else.
+  - Enter sends, Shift+Enter is a newline. On touch devices (`pointer: coarse`), Enter is a newline
+    and the button sends.
+
+  Checked by eye against a throwaway mock server (not committed) with a sample transcript, on
+  desktop and at 390px wide. The bundle is 515 KB, over Vite's 500 KB warning, mostly because of
+  the markdown libraries. Lazy-loading them is an option if it matters.
+
+  Next: K1 (k3s-cluster secret, RBAC and NetworkPolicy; draft until the Bitwarden value exists),
+  then K2 after the release this PR triggers.

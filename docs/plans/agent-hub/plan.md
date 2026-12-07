@@ -522,9 +522,9 @@ Steps, in order: 3.0 to 3.6 in agent-hub. G1 (GitHub UI, by me) any time before 
 #### 3.6 Per-session rate limits (agent-hub)
 - `internal/ratelimit`: a per-session token bucket and concurrency cap.
 - credproxy:
-  - `ANTHROPIC_RATE` (default 60/min, burst 20)
+  - `ANTHROPIC_RATE` (default 60/min) and `ANTHROPIC_BURST` (default 20)
   - `ANTHROPIC_CONCURRENCY` (default 4 requests in flight)
-- github-proxy: `GITHUB_RATE` (default 300/min, burst 60).
+- github-proxy: `GITHUB_RATE` (default 300/min) and `GITHUB_BURST` (default 60).
 - Over the limit:
   - The response is a 429 with `Retry-After`, and a metric counts it.
   - One `rate_limited` audit row is written each time a session first hits the limit, not one per request.

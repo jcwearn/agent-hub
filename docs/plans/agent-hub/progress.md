@@ -7,7 +7,7 @@
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
-| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.4 merged (#17–#21); G1 done; K1 merged (k3s-cluster #1314); 3.5 in review |
+| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.5 merged (#17–#22); G1 done; K1 merged (k3s-cluster #1314); 3.6 in review; then K2, R1 and the live checks |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
@@ -540,3 +540,32 @@
   - Next: 3.6 (rate limits). At K2's live check, confirm from the init event that
     `disableAutoMode` took effect, and that the hook fires for a `gh pr merge` the deny rules
     don't catch (`cd x && gh pr merge 1`).
+- 2026-12-07: 3.5 merged (#22).
+- 2026-12-07: 3.6 (per-session rate limits) in review.
+  - `internal/ratelimit.Limiter` is a per-session token bucket (`PerMinute`, `Burst`) with an
+    optional cap on requests in flight. A request counts until its handler returns, which for a
+    streamed response is when the stream ends.
+  - `Wrap` sits behind `sessions.Authenticate`, so an unauthenticated request is a 401 and never
+    reaches a bucket. Neither proxy changed: main.go wraps each mount.
+  - Over the limit:
+    - The response is a 429 with `Retry-After`: the wait for one token, rounded up, and 1s for
+      concurrency.
+    - The body is in each client's own shape: Anthropic's `{"type":"error","error":{"type":
+      "rate_limit_error",…}}`, which the CLI retries, and GitHub's `{"message":…}`, which gh
+      prints.
+    - The metric `agent_hub_rate_limited_total{proxy,reason}` counts it.
+    - One `rate_limited` audit row is written per episode: actor `session:<id>`, target the
+      proxy, and a payload with the reason and limits. An episode ends at the next admitted
+      request.
+  - A session's state is dropped after 10 minutes idle with nothing in flight (swept at most once
+    a minute).
+  - Env:
+    - `ANTHROPIC_RATE` 60/min, `ANTHROPIC_BURST` 20, `ANTHROPIC_CONCURRENCY` 4
+    - `GITHUB_RATE` 300/min, `GITHUB_BURST` 60, with no concurrency cap: a long clone or push
+      shouldn't block the session's API calls
+    - Invalid values stop the controller from starting.
+  - Watch at K2: if the CLI's parallel subagents hit the concurrency cap of 4 in normal use (the
+    metric would show `reason="concurrency"`), raise `ANTHROPIC_CONCURRENCY` in the deployment.
+  - Next: cut the release, then K2 (k3s-cluster): new image digests; `GITHUB_APP_ID=6104168`,
+    `GITHUB_OWNER=jcwearn` and `GITHUB_APP_KEY_FILE`, with the `agent-hub-github` key mounted in
+    the controller only; `SESSION_KUBE_VIEW=true`. Then R1, and the Phase 3 live checks.

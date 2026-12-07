@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,6 +30,7 @@ import (
 	"github.com/jcwearn/agent-hub/internal/credproxy"
 	"github.com/jcwearn/agent-hub/internal/ghproxy"
 	"github.com/jcwearn/agent-hub/internal/github"
+	"github.com/jcwearn/agent-hub/internal/ratelimit"
 	"github.com/jcwearn/agent-hub/internal/relay"
 	"github.com/jcwearn/agent-hub/internal/server"
 	"github.com/jcwearn/agent-hub/internal/sessions"
@@ -142,6 +144,11 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 	if err != nil {
 		return nil, nil, err
 	}
+	anthropicLimit, githubLimit, err := limitsFromEnv(os.Getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+	limited := ratelimit.NewMetric(reg)
 	kube, err := kubeClient()
 	if err != nil {
 		return nil, nil, err
@@ -156,7 +163,7 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 	})
 
 	mux := http.NewServeMux()
-	mux.Handle("/anthropic/", http.StripPrefix("/anthropic", proxy))
+	mux.Handle("/anthropic/", ratelimit.New(anthropicLimit, st, limited).Wrap(http.StripPrefix("/anthropic", proxy)))
 	mux.Handle("GET /session/ws", rel)
 	if gh != nil {
 		gp := ghproxy.New(ghproxy.Config{
@@ -164,11 +171,50 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 			Git: &url.URL{Scheme: "https", Host: "github.com"},
 			Bot: cfg.GitBotName,
 		}, gh, st, reg)
-		mux.Handle("/github/", http.StripPrefix("/github", gp))
+		mux.Handle("/github/", ratelimit.New(githubLimit, st, limited).Wrap(http.StripPrefix("/github", gp)))
 		slog.Info("github-proxy on", "bot", cfg.GitBotName)
 	}
 	return &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b},
 		sessions.Authenticate(st, mgr.Heartbeat, mux), nil
+}
+
+// limitsFromEnv reads each session's limits on the two proxies. Rates are
+// requests per minute.
+func limitsFromEnv(getenv func(string) string) (anthropic, gh ratelimit.Config, err error) {
+	num := func(key string, fallback float64) float64 {
+		v := strings.TrimSpace(getenv(key))
+		if v == "" {
+			return fallback
+		}
+		f, perr := strconv.ParseFloat(v, 64)
+		if perr != nil {
+			err = errors.Join(err, fmt.Errorf("%s %q is not a number", key, v))
+		}
+		return f
+	}
+	anthropic = ratelimit.Config{
+		Name:        "anthropic",
+		PerMinute:   num("ANTHROPIC_RATE", 60),
+		Burst:       int(num("ANTHROPIC_BURST", 20)),
+		Concurrency: int(num("ANTHROPIC_CONCURRENCY", 4)),
+		ErrorBody: func(m string) []byte {
+			b, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": "rate_limit_error", "message": m}})
+			return b
+		},
+	}
+	gh = ratelimit.Config{
+		Name:      "github",
+		PerMinute: num("GITHUB_RATE", 300),
+		Burst:     int(num("GITHUB_BURST", 60)),
+		ErrorBody: func(m string) []byte {
+			b, _ := json.Marshal(map[string]string{"message": m})
+			return b
+		},
+	}
+	if err != nil {
+		return anthropic, gh, err
+	}
+	return anthropic, gh, errors.Join(anthropic.Validate(), gh.Validate())
 }
 
 // proxyFromEnv reads the credential proxy's configuration. CLAUDE_TOKEN_ISSUED

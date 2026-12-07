@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -95,6 +96,38 @@ func TestSessionsKubeView(t *testing.T) {
 		cfg, _, err := sessionsFromEnv(func(k string) string { return env[k] })
 		if err != nil || cfg.KubeView != want {
 			t.Errorf("SESSION_KUBE_VIEW=%q: KubeView = %v, err = %v", v, cfg.KubeView, err)
+		}
+	}
+}
+
+func TestLimitsFromEnv(t *testing.T) {
+	a, g, err := limitsFromEnv(func(string) string { return "" })
+	if err != nil || a.PerMinute != 60 || a.Burst != 20 || a.Concurrency != 4 || g.PerMinute != 300 || g.Burst != 60 || g.Concurrency != 0 {
+		t.Fatalf("defaults = %+v, %+v, %v", a, g, err)
+	}
+	var body struct {
+		Type  string
+		Error struct{ Type, Message string }
+	}
+	if err := json.Unmarshal(a.ErrorBody("slow down"), &body); err != nil || body.Error.Type != "rate_limit_error" || body.Error.Message != "slow down" {
+		t.Errorf("anthropic body = %s", a.ErrorBody("slow down"))
+	}
+	if got := string(g.ErrorBody("slow down")); got != `{"message":"slow down"}` {
+		t.Errorf("github body = %s", got)
+	}
+	env := map[string]string{"ANTHROPIC_RATE": "120", "ANTHROPIC_CONCURRENCY": "8", "GITHUB_BURST": "10"}
+	a, g, err = limitsFromEnv(func(k string) string { return env[k] })
+	if err != nil || a.PerMinute != 120 || a.Concurrency != 8 || g.Burst != 10 {
+		t.Errorf("set = %+v, %+v, %v", a, g, err)
+	}
+	for name, env := range map[string]map[string]string{
+		"not a number":  {"GITHUB_RATE": "fast"},
+		"zero rate":     {"ANTHROPIC_RATE": "0"},
+		"zero burst":    {"GITHUB_BURST": "0"},
+		"negative conc": {"ANTHROPIC_CONCURRENCY": "-1"},
+	} {
+		if _, _, err := limitsFromEnv(func(k string) string { return env[k] }); err == nil {
+			t.Errorf("%s: no error", name)
 		}
 	}
 }

@@ -40,6 +40,8 @@ func TestUpFixturesParse(t *testing.T) {
 		`{"type":"delivered","seq":1}`,
 		`{"type":"permission_request","seq":1,"id":"x","toolName":"Bash","input":"rm"}`,
 		`{"type":"error","seq":1,"message":{}}`,
+		`{"type":"policy_denied","seq":1,"toolName":"Bash","input":{}}`,
+		`{"type":"policy_denied","seq":1,"toolName":"Bash","rule":"x","input":"rm"}`,
 		`{"type":"hello"}`,
 		`{"type":"goodbye"}`,
 	} {

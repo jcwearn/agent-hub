@@ -7,7 +7,7 @@
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
-| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.3 merged (#17–#20); G1 done; K1 merged (k3s-cluster #1314); 3.4 in review |
+| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.4 merged (#17–#21); G1 done; K1 merged (k3s-cluster #1314); 3.5 in review |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
@@ -504,3 +504,39 @@
     - Neither `~/.gitconfig` nor gh's config holds a token.
   - Next: 3.5 (managed settings and the PreToolUse hook). The plugin marketplace fetch above is
     direct and unauthenticated, so 3.5 can decide on plugins without it blocking anything.
+- 2026-12-07: 3.4 merged (#21), and k3s-cluster #1315 (dotfiles-coder out of Renovate) merged.
+- 2026-12-07: 3.5 (Claude settings and the PreToolUse hook) in review.
+  - `agent-host/src/policy.ts` is pure.
+    - `checkCommand` splits a line into simple commands: across `&&`, `||`, `;`, `|`, `&` and
+      newlines, into `$(…)`, backticks and subshells, through `sh|bash -c`, `eval`, assignments
+      and wrappers (`env`, `timeout N`, `nohup`, …), and with quotes and escapes removed.
+    - Each command is then checked. gh, kubectl and helm skip their global options' values
+      (`gh -R o/r pr merge`), and git skips `-C`/`-c`.
+    - A line nested more than 8 levels deep is refused (`too-deep`) rather than passed unchecked.
+  - Rules:
+    - `gh-pr-merge`, `gh-repo-delete`, and `gh-api-delete` (`-X`, `-XDELETE`, `--method[=]`)
+    - `git-push-delete` (`-d`, `--delete`, `--prune`, `:ref`) and `git-push-mirror`
+    - `git-push-force` (`-f` in a cluster, `--force*`, `+refspec`). A force-push is allowed only
+      when every target is named and is `agent/*` or `refs/heads/agent/*`, so a bare `git push -f`
+      is refused.
+    - `kubectl-get-secret` (get or edit; secret, secrets, `secret/x`, `cm,secret`, `Secrets.v1`)
+    - `helm-get-values` (values, manifest or all)
+  - `managedSettings` adds `Bash(...)` deny rules for the plain forms, plus
+    `disableAutoMode: 'disable'`. There's no `disableAllHooks`/`allowManagedHooksOnly`: the SDK
+    doesn't say whether its in-process hooks count as managed. Built-in plugins wait for the live
+    init event at K2.
+  - `host.ts` adds a PreToolUse matcher for Bash that denies with the reason and sends
+    `policy_denied{toolName, input, rule, reason}`, a sequenced frame. Caller-supplied hooks are
+    kept.
+  - The relay writes the audit row first (kind `hook`, actor `session:<id>`, target the rule,
+    decision `deny`, payload {session, tool, reason, input}), then the `policy_denied` event. A
+    failure between the two means a resend, so the row may be duplicated but is never missing.
+  - The web transcript shows it as an error notice: "Blocked `cmd`: reason".
+  - Tests:
+    - Policy: about 60 refused cases, evasions included, and about 20 allowed cases, such as mentions in
+      quotes, comments, `grep`, `kubectl describe secret` and `-l app=secret`.
+    - Host: the hook's output and the frame. Relay and chat: parsing, the event, and the audit
+      row. Web: the notice. Fixtures are updated for both suites.
+  - Next: 3.6 (rate limits). At K2's live check, confirm from the init event that
+    `disableAutoMode` took effect, and that the hook fires for a `gh pr merge` the deny rules
+    don't catch (`cd x && gh pr merge 1`).

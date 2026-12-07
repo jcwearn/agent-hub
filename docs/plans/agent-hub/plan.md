@@ -508,7 +508,7 @@ Steps, in order: 3.0 to 3.6 in agent-hub. G1 (GitHub UI, by me) any time before 
   - `git push` with `--force`, `-f`, `--delete` or `:ref`
   - `kubectl get secret(s)`
   - `helm get values|manifest`
-- The `settings` flag tier empties `autoMode` and disables the builtin plugins the hub doesn't need. Check on a live init event that these take effect.
+- `managedSettings.disableAutoMode` (a restrictive key, so the policy tier keeps it). Built-in plugins are decided from the live init event at K2, not guessed. No `disableAllHooks` or `allowManagedHooksOnly`: the SDK doesn't say whether its in-process hooks count as managed, so either could turn off this hook.
 - `hooks.PreToolUse`, an in-process callback matching Bash:
   - It splits compound commands (`&&`, `||`, `;`, `|`, `$(…)`, `bash -c`) and checks each part against the same rules.
   - A force-push is allowed only to `agent/*`.

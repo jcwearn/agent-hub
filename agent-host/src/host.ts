@@ -2,6 +2,7 @@
 // the controller. The SDK's `query` is passed in, so tests run against a fake.
 import { randomUUID } from 'node:crypto'
 import type {
+  HookCallback,
   Options,
   PermissionMode,
   PermissionResult,
@@ -10,12 +11,14 @@ import type {
   SDKUserMessage,
   query,
 } from '@anthropic-ai/claude-agent-sdk'
+import { checkCommand, managedSettings } from './policy.ts'
 import type { DownFrame, StateFrame } from './protocol.ts'
 import type { Outgoing } from './relay.ts'
 
 export interface HostOptions {
   query: typeof query
-  /** Base options; the host adds the prompt stream, resume and canUseTool. */
+  /** Base options; the host adds the prompt stream, resume, canUseTool and
+   * agent-hub's policy (managedSettings and a PreToolUse hook). */
   options: Options
   /** The SDK session to resume, if the workspace has one. */
   resume?: string
@@ -60,6 +63,14 @@ export class Host {
         ...this.#opts.options,
         resume: this.#opts.resume,
         canUseTool: (name, input, o) => this.#canUseTool(name, input, o),
+        managedSettings,
+        hooks: {
+          ...this.#opts.options.hooks,
+          PreToolUse: [
+            ...(this.#opts.options.hooks?.PreToolUse ?? []),
+            { matcher: 'Bash', hooks: [this.#checkBash] },
+          ],
+        },
       },
     })
     for await (const msg of this.#q) this.#forward(msg)
@@ -162,6 +173,30 @@ export class Host {
     this.#turn = turn
     this.#tasks = tasks
     this.#opts.send({ type: 'state', turn, tasks })
+  }
+
+  /** Refuses Bash commands agent-hub never allows, telling the model why and
+   * the controller what, for the audit log and the transcript. */
+  #checkBash: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'PreToolUse') return {}
+    const toolInput = (input.tool_input ?? {}) as Record<string, unknown>
+    const command = typeof toolInput.command === 'string' ? toolInput.command : ''
+    const v = checkCommand(command)
+    if (!v) return {}
+    this.#opts.send({
+      type: 'policy_denied',
+      toolName: input.tool_name,
+      input: toolInput,
+      rule: v.rule,
+      reason: v.reason,
+    })
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: v.reason,
+      },
+    }
   }
 
   async #canUseTool(

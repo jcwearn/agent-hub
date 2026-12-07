@@ -141,6 +141,44 @@ test('forwards SDK messages, splitting deltas out, and saves the session id', as
   )
 })
 
+test('a refused Bash command is denied with its reason and reported', async () => {
+  const { fake, sent } = harness()
+  const [matcher] = fake.options.hooks!.PreToolUse!
+  assert.equal(matcher!.matcher, 'Bash')
+  const hook = matcher!.hooks[0]!
+  const call = (command: string) =>
+    hook(
+      {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: { command },
+        tool_use_id: 't1',
+      } as never,
+      't1',
+      { signal: new AbortController().signal },
+    )
+
+  assert.deepEqual(await call('git status'), {})
+  assert.equal(sent.length, 0)
+
+  const out = (await call('cd x && gh pr merge 1')) as {
+    hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string }
+  }
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny')
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /never merge/)
+  assert.deepEqual(sent, [
+    {
+      type: 'policy_denied',
+      toolName: 'Bash',
+      input: { command: 'cd x && gh pr merge 1' },
+      rule: 'gh-pr-merge',
+      reason: out.hookSpecificOutput.permissionDecisionReason,
+    },
+  ])
+  assert.ok(fake.options.managedSettings?.permissions?.deny?.includes('Bash(gh pr merge *)'))
+  fake.end()
+})
+
 test('passes the resume id and its own canUseTool to the SDK', () => {
   const { fake } = harness('s-0')
   assert.equal(fake.options.resume, 's-0')

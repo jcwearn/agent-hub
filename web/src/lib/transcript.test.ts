@@ -158,6 +158,26 @@ describe('transcript', () => {
     expect(t.items[0]).not.toHaveProperty('expired')
   })
 
+  it('shows a policy refusal as a notice', () => {
+    seq = 0
+    const t = fold(
+      ev('policy_denied', {
+        toolName: 'Bash',
+        input: { command: 'gh pr merge 1' },
+        rule: 'gh-pr-merge',
+        reason: 'agent-hub policy: agents never merge pull requests.',
+      }),
+    )
+    expect(t.items).toEqual([
+      {
+        kind: 'notice',
+        key: 'p1',
+        text: 'Blocked `gh pr merge 1`: agent-hub policy: agents never merge pull requests.',
+        error: true,
+      },
+    ])
+  })
+
   it('follows the session through start, work, idle and a crash', () => {
     seq = 0
     let t = fold(ev('session', { session: 1, state: 'starting' }))

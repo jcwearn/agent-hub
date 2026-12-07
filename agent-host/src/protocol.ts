@@ -59,6 +59,18 @@ export interface PermissionRequestFrame {
   reason?: string
 }
 
+/** agent-host's policy refused a tool call before it ran. */
+export interface PolicyDeniedFrame {
+  type: 'policy_denied'
+  seq: number
+  toolName: string
+  input: Record<string, unknown>
+  /** A short stable name for the rule, e.g. gh-pr-merge. */
+  rule: string
+  /** What the model was told. */
+  reason: string
+}
+
 /** The SDK session failed; agent-host exits after sending it. */
 export interface ErrorFrame {
   type: 'error'
@@ -73,6 +85,7 @@ export type UpFrame =
   | StateFrame
   | DeliveredFrame
   | PermissionRequestFrame
+  | PolicyDeniedFrame
   | ErrorFrame
 export type SequencedUpFrame = Extract<UpFrame, { seq: number }>
 

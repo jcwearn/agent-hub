@@ -34,5 +34,13 @@
     "title": "Claude wants to run git status",
     "reason": "not in the allow list"
   },
-  { "type": "error", "seq": 5, "message": "the SDK session ended" }
+  {
+    "type": "policy_denied",
+    "seq": 5,
+    "toolName": "Bash",
+    "input": { "command": "cd repo && gh pr merge 12" },
+    "rule": "gh-pr-merge",
+    "reason": "agent-hub policy: agents never merge pull requests."
+  },
+  { "type": "error", "seq": 6, "message": "the SDK session ended" }
 ]

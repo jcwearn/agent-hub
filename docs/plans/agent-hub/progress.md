@@ -1,11 +1,11 @@
 # Progress: agent-hub
 
-## Current Status: In Progress (Phase 0 complete; Phase 1 next)
+## Current Status: In Progress (Phases 0 and 1 complete; Phase 2 next)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
-| 1. Skeleton and deploy | In Progress | 2026-12-07 | Dataset (truenas-infra #51) and StorageClass (k3s-cluster #1310) live; skeleton PR open; `apps/agent-hub` next |
+| 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Not Started | — | — |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
@@ -53,3 +53,23 @@
   workflow, because there is no templ. Image `ghcr.io/jcwearn/agent-hub` is distroless, about 13 MB.
   Next: merge with `release:minor` to cut 0.1.0, then the k3s-cluster `apps/agent-hub` PR pinning
   that digest, plus the Renovate `repositories` entry.
+- 2026-12-07: Phase 1 complete. agent-hub#5 merged and released 0.1.0. The repo and its GHCR
+  package are now public: the cluster has no image pull secrets, and the full history was checked
+  for private hostnames, addresses and credentials first. Because the repo is public, notes here
+  must use placeholders (`${DOMAIN}`) for real values. k3s-cluster #1311 deploys `apps/agent-hub`:
+  - Pocket ID client `agent-hub`, group `agent-hub-admins`.
+  - Bitwarden `agent-hub.agent-hub-sso.{client-secret,ALLOWED_USERS}`.
+  - CNPG with R2 backups at 03:30 UTC.
+  - A NetworkPolicy that limits the controller to the gateway, DNS and its database.
+
+  Verified on the cluster: secrets synced, CNPG healthy with continuous archiving, the first base
+  backup taken by hand, anonymous and forged-header requests redirected to Pocket ID, and a
+  passkey sign-in followed by create and rename (both in the controller's change log).
+  Phase 2 adds what Phase 1 deliberately left out:
+  - RBAC for session pods, PVCs and Secrets
+  - the Claude token and the GitHub App
+  - controller egress to the API server and HTTPS
+  - controller metrics
+
+  Renovate's GitHub App may need agent-hub added to its installation.
+- Next: Phase 2 (session runtime and chat).

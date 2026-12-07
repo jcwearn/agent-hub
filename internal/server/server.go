@@ -147,12 +147,19 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 
 // Run serves Handler on addr until ctx is cancelled.
 func (s *Server) Run(ctx context.Context, addr string) error {
-	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second,
+	return Serve(ctx, "ui", addr, s.Handler())
+}
+
+// Serve serves h on addr until ctx is cancelled, then shuts down gracefully.
+// name labels its log lines. The write timeout is left unset: SSE and
+// WebSocket responses stay open for as long as the client listens.
+func Serve(ctx context.Context, name, addr string, h http.Handler) error {
+	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("listening", "addr", addr)
+		slog.Info("listening", "server", name, "addr", addr)
 		errCh <- srv.ListenAndServe()
 	}()
 

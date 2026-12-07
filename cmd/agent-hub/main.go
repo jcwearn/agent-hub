@@ -7,13 +7,25 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"golang.org/x/sync/errgroup"
+	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/jcwearn/agent-hub/internal/server"
+	"github.com/jcwearn/agent-hub/internal/sessions"
 	"github.com/jcwearn/agent-hub/internal/store"
 	"github.com/jcwearn/agent-hub/web"
 )
@@ -52,13 +64,108 @@ func run(args []string) int {
 }
 
 func runController(ctx context.Context) error {
+	sessCfg, sessionsOn, err := sessionsFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	st, err := openStore(ctx)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 
-	return server.New(st, authFromEnv(os.Getenv), web.Dist()).Run(ctx, envOr("LISTEN_ADDR", ":8080"))
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		return server.New(st, authFromEnv(os.Getenv), web.Dist()).Run(ctx, envOr("LISTEN_ADDR", ":8080"))
+	})
+	g.Go(func() error {
+		return server.Serve(ctx, "metrics", envOr("METRICS_ADDR", ":9090"), promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	})
+
+	if !sessionsOn {
+		slog.Warn("SESSION_IMAGE is not set: no session pods, so threads cannot run agents")
+		return g.Wait()
+	}
+	kube, err := kubeClient()
+	if err != nil {
+		return err
+	}
+	mgr := sessions.New(sessCfg, st, kube, reg)
+	g.Go(func() error {
+		mgr.Run(ctx)
+		return nil
+	})
+	// Session pods' port: no UI authentication, only their own bearer tokens.
+	// The relay (WebSocket) and credential proxy mount here.
+	sessionMux := http.NewServeMux()
+	g.Go(func() error {
+		return server.Serve(ctx, "sessions", envOr("SESSION_LISTEN_ADDR", ":8081"),
+			sessions.Authenticate(st, mgr.Heartbeat, sessionMux))
+	})
+	return g.Wait()
+}
+
+func kubeClient() (kubernetes.Interface, error) {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, fmt.Errorf("kubernetes config (sessions need the in-cluster ServiceAccount): %w", err)
+	}
+	return kubernetes.NewForConfig(cfg)
+}
+
+// sessionsFromEnv reads the session pods' configuration. Sessions are on when
+// SESSION_IMAGE is set; then everything they need must be valid.
+func sessionsFromEnv(getenv func(string) string) (sessions.Config, bool, error) {
+	image := strings.TrimSpace(getenv("SESSION_IMAGE"))
+	if image == "" {
+		return sessions.Config{}, false, nil
+	}
+	or := func(key, fallback string) string {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			return v
+		}
+		return fallback
+	}
+	var errs []error
+	duration := func(key, fallback string) time.Duration {
+		d, err := time.ParseDuration(or(key, fallback))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", key, err))
+		}
+		return d
+	}
+	ns := or("SESSION_NAMESPACE", "agent-hub")
+	cfg := sessions.Config{
+		Namespace:      ns,
+		Image:          image,
+		ServiceAccount: or("SESSION_SERVICE_ACCOUNT", "agent-hub-session"),
+		StorageClass:   or("SESSION_STORAGE_CLASS", "truenas-nfs-sandbox"),
+		ControllerURL:  or("SESSION_CONTROLLER_URL", "http://agent-hub."+ns+".svc:8081"),
+		GitBotName:     strings.TrimSpace(getenv("GIT_BOT_NAME")),
+		GitBotEmail:    strings.TrimSpace(getenv("GIT_BOT_EMAIL")),
+		Idle:           duration("SESSION_IDLE", "15m"),
+		StartTimeout:   duration("SESSION_START_TIMEOUT", "5m"),
+		SilenceTimeout: duration("SESSION_SILENCE_TIMEOUT", "2m"),
+		Retention:      duration("PVC_RETENTION", "720h"),
+		Interval:       duration("SESSION_RECONCILE_INTERVAL", "15s"),
+	}
+	var err error
+	if cfg.WorkspaceSize, err = resource.ParseQuantity(or("SESSION_WORKSPACE_SIZE", "10Gi")); err != nil {
+		errs = append(errs, fmt.Errorf("SESSION_WORKSPACE_SIZE: %w", err))
+	}
+	if cfg.Cap, err = strconv.Atoi(or("SESSION_CAP", "10")); err != nil {
+		errs = append(errs, fmt.Errorf("SESSION_CAP: %w", err))
+	}
+	if len(errs) == 0 {
+		errs = append(errs, cfg.Validate())
+	}
+	if err := errors.Join(errs...); err != nil {
+		return sessions.Config{}, false, fmt.Errorf("session configuration: %w", err)
+	}
+	return cfg, true, nil
 }
 
 // authFromEnv reads the UI's authentication settings. It fails closed: with

@@ -6,7 +6,7 @@
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
-| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 (#8) and 2.1 (#9) merged; 2.2 agent-host and session image in review |
+| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 (#8), 2.1 (#9) and 2.2 (#10, v0.3.0) merged; 2.3 session manager in review |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
@@ -121,9 +121,32 @@
   - The 5 agent-config skills load (53 commands).
 
   Two things to do:
-  - After the first release, make the new GHCR package `agent-hub-session` public. The cluster
-    has no pull secrets.
+  - ~~After the first release, make the new GHCR package `agent-hub-session` public.~~ Done.
   - gh is pinned by hand. Renovate can't update its checksums, so bump the version and both
     checksums together.
 
   Next: 2.3 (session manager).
+- 2026-12-07: 2.3 (session manager). `internal/sessions` with client-go and client_golang, at the same
+  versions as medic. Choices that differ from plan.md:
+  - Crash detection polls instead of watching. A reconcile pass every 15s
+    (`SESSION_RECONCILE_INTERVAL`) lists the session pods. A pod that is gone or has exited means a
+    crash. So does a session that hasn't connected within `SESSION_START_TIMEOUT` (5m) or has gone
+    quiet longer than `SESSION_SILENCE_TIMEOUT` (2m). The same pass reaps idle sessions and deletes
+    orphan pods and Secrets, and once an hour it runs workspace GC. Polling also handles a restart
+    with no extra code, and 15s is fast enough for a chat UI.
+  - `Ensure` returns as soon as the pod is created and doesn't wait for `hello`. Messages queue until
+    agent-host connects (2.5).
+  - Any request with a valid token counts as a heartbeat. The relay (2.5) will add heartbeats from
+    WebSocket frames.
+  - Each session's token lives in a Secret named after its pod. The pod reads it through
+    `secretKeyRef` as `SESSION_TOKEN` and `ANTHROPIC_AUTH_TOKEN`, so the token never appears in the
+    pod spec.
+  - Sessions are off when `SESSION_IMAGE` is unset, so the 0.x deployment without RBAC keeps
+    working. When it is set, a bad session setting stops the controller from starting.
+  - The `:8081` listener only checks the bearer token for now. 2.4 adds the proxy routes and 2.5 the
+    relay routes.
+
+  K1 RBAC needs: pods create/get/list/delete; secrets create/get/list/delete; persistentvolumeclaims
+  create/get/list/delete. Pod `watch` isn't needed.
+
+  Next: 2.4 (credential proxy).

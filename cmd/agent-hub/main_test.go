@@ -82,3 +82,22 @@ func TestSessionsFromEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyFromEnv(t *testing.T) {
+	cfg, err := proxyFromEnv(func(string) string { return "" })
+	if err != nil || cfg.TokenFile != "/var/run/claude/token" || cfg.Upstream.String() != "https://api.anthropic.com" || !cfg.Issued.IsZero() {
+		t.Errorf("defaults = %+v, %v", cfg, err)
+	}
+	cfg, err = proxyFromEnv(func(k string) string { return map[string]string{"CLAUDE_TOKEN_ISSUED": "2026-12-01"}[k] })
+	if err != nil || !cfg.Issued.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("issued date = %v, %v", cfg.Issued, err)
+	}
+	for name, env := range map[string]map[string]string{
+		"plain http upstream": {"ANTHROPIC_UPSTREAM": "http://api.anthropic.com"},
+		"bad issued date":     {"CLAUDE_TOKEN_ISSUED": "last week"},
+	} {
+		if _, err := proxyFromEnv(func(k string) string { return env[k] }); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}

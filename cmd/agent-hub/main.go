@@ -24,6 +24,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/jcwearn/agent-hub/internal/credproxy"
 	"github.com/jcwearn/agent-hub/internal/server"
 	"github.com/jcwearn/agent-hub/internal/sessions"
 	"github.com/jcwearn/agent-hub/internal/store"
@@ -89,6 +90,14 @@ func runController(ctx context.Context) error {
 		slog.Warn("SESSION_IMAGE is not set: no session pods, so threads cannot run agents")
 		return g.Wait()
 	}
+	proxyCfg, err := proxyFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	proxy, err := credproxy.New(proxyCfg, reg)
+	if err != nil {
+		return err
+	}
 	kube, err := kubeClient()
 	if err != nil {
 		return err
@@ -101,11 +110,40 @@ func runController(ctx context.Context) error {
 	// Session pods' port: no UI authentication, only their own bearer tokens.
 	// The relay (WebSocket) and credential proxy mount here.
 	sessionMux := http.NewServeMux()
+	sessionMux.Handle("/anthropic/", http.StripPrefix("/anthropic", proxy))
 	g.Go(func() error {
 		return server.Serve(ctx, "sessions", envOr("SESSION_LISTEN_ADDR", ":8081"),
 			sessions.Authenticate(st, mgr.Heartbeat, sessionMux))
 	})
 	return g.Wait()
+}
+
+// proxyFromEnv reads the credential proxy's configuration. CLAUDE_TOKEN_ISSUED
+// is the token's issue date (2006-01-02 or RFC 3339), for the token-age metric.
+func proxyFromEnv(getenv func(string) string) (credproxy.Config, error) {
+	cfg := credproxy.Config{TokenFile: envOrFrom(getenv, "CLAUDE_TOKEN_FILE", "/var/run/claude/token")}
+	u, err := url.Parse(envOrFrom(getenv, "ANTHROPIC_UPSTREAM", "https://api.anthropic.com"))
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return cfg, fmt.Errorf("ANTHROPIC_UPSTREAM must be an https URL")
+	}
+	cfg.Upstream = u
+	if v := strings.TrimSpace(getenv("CLAUDE_TOKEN_ISSUED")); v != "" {
+		t, err := time.Parse(time.DateOnly, v)
+		if err != nil {
+			if t, err = time.Parse(time.RFC3339, v); err != nil {
+				return cfg, fmt.Errorf("CLAUDE_TOKEN_ISSUED %q is not a date (2006-01-02) or an RFC 3339 time", v)
+			}
+		}
+		cfg.Issued = t
+	}
+	return cfg, nil
+}
+
+func envOrFrom(getenv func(string) string, key, fallback string) string {
+	if v := strings.TrimSpace(getenv(key)); v != "" {
+		return v
+	}
+	return fallback
 }
 
 func kubeClient() (kubernetes.Interface, error) {
@@ -123,12 +161,7 @@ func sessionsFromEnv(getenv func(string) string) (sessions.Config, bool, error) 
 	if image == "" {
 		return sessions.Config{}, false, nil
 	}
-	or := func(key, fallback string) string {
-		if v := strings.TrimSpace(getenv(key)); v != "" {
-			return v
-		}
-		return fallback
-	}
+	or := func(key, fallback string) string { return envOrFrom(getenv, key, fallback) }
 	var errs []error
 	duration := func(key, fallback string) time.Duration {
 		d, err := time.ParseDuration(or(key, fallback))

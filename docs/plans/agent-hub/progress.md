@@ -6,7 +6,7 @@
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
-| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 (#8), 2.1 (#9) and 2.2 (#10, v0.3.0) merged; 2.3 session manager in review |
+| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 (#8), 2.1 (#9) and 2.2 (#10, v0.3.0) and 2.3 (#11) merged; 2.4 credential proxy in review |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
@@ -150,3 +150,31 @@
   create/get/list/delete. Pod `watch` isn't needed.
 
   Next: 2.4 (credential proxy).
+- 2026-12-07: 2.4 (credential proxy). `internal/credproxy` is an `httputil.ReverseProxy` mounted at
+  `/anthropic/` on `:8081`, behind `sessions.Authenticate`. How it works:
+  - Allowed requests are exactly `POST /v1/messages`, `POST /v1/messages/count_tokens` and
+    `HEAD /api/hello`. The query string (`?beta=true`) passes through. Anything else gets 403
+    before it reaches upstream.
+  - Upstream, `Authorization`, `X-Api-Key` and `Cookie` are replaced by the real bearer token.
+    `oauth-2025-04-20` is merged into the session's own `anthropic-beta` values. No
+    `X-Forwarded-*` headers are sent.
+  - The token file is checked with a stat on every request and read again when its mtime
+    changes. If the file is briefly missing, the last good token is used. If there was never a
+    token, the controller does not start.
+  - `FlushInterval: -1`: SSE deltas pass through as they arrive.
+  - Logs show method, path (without the query), status and thread, and nothing else. A test
+    checks this.
+
+  Metrics: `agent_hub_proxy_requests_total{thread,code}` and
+  `agent_hub_claude_token_age_seconds`. The age comes from `CLAUDE_TOKEN_ISSUED`
+  (`2006-01-02` or RFC 3339) when set. Otherwise it comes from the file's mtime, which is when
+  ESO last wrote the file, not when the token was issued. K2 should set `CLAUDE_TOKEN_ISSUED`.
+
+  Env: `CLAUDE_TOKEN_FILE` (default `/var/run/claude/token`), `ANTHROPIC_UPSTREAM` (default
+  `https://api.anthropic.com`, https only), `CLAUDE_TOKEN_ISSUED`. The proxy runs only when
+  sessions are on (`SESSION_IMAGE` is set).
+
+  Still true, as in the spike: Bash in a session can use the subscription through the proxy, but
+  it can't read the token.
+
+  Next: 2.5 (relay, persistence, SSE, chat API).

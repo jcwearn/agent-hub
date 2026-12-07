@@ -5,7 +5,7 @@
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
-| 1. Skeleton and deploy | Not Started | — | — |
+| 1. Skeleton and deploy | In Progress | 2026-12-07 | truenas-infra #51 (sandbox dataset) open |
 | 2. Session runtime and chat | Not Started | — | — |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
@@ -37,3 +37,9 @@
   is still valid: revoke it in claude.ai settings, or keep it for Phase 2 in Bitwarden.
 - Next: Phase 1 (skeleton and deploy). It starts with the truenas-infra PR for the `k8s-nfs-sandbox`
   dataset, which must land before the k3s-cluster PR.
+- 2026-12-07: Phase 1 started. truenas-infra #51 adds `pool/k8s-nfs-sandbox` (100 GiB refquota,
+  hourly/24h snapshots). Decision: the export squashes to root/root like `k8s-nfs`, not to a uid-1000
+  user (that would need a TrueNAS user, a group and a chowned dataset root); sessions set
+  `safe.directory '*'` instead. The plan was corrected to match. Next: once #51 is merged and applied,
+  the k3s-cluster PR (StorageClass `truenas-nfs-sandbox`, then `apps/agent-hub` via `/add-app`), and
+  the agent-hub skeleton (Go controller, SPA, migrations, CI).

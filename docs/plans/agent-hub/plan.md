@@ -61,12 +61,12 @@ session pod (1 per thread) ──outbound WebSocket──> controller
     - The problem with the default `k8s-nfs` dataset is its 8-week weekly snapshot tier. Workspaces are high-churn scratch space (clones, `node_modules`, build output), so deleted workspaces would keep holding space in snapshots for up to 8 weeks.
     - The quota stops runaway agents from filling the shared pool.
     - Anything worth keeping is pushed to git, and transcripts live in Postgres, so a short snapshot tier is enough.
-    - The export maps all users to uid/gid 1000 (the pod's user), not root as `k8s-nfs` does. Under root mapping every file is owned by uid 0 and git refuses each repo as "dubious ownership" (Phase 0).
+    - The export squashes every user to root/root, like `k8s-nfs`, so files in the pod show as owned by uid 0. git refuses such repos as "dubious ownership" (Phase 0), so the session gitconfig sets `safe.directory '*'`. Mapping to a uid-1000 user was rejected: it needs a TrueNAS user and group and a chowned dataset root, all to fix what that one git setting fixes (truenas-infra #51).
   - PVCs are garbage-collected 30 days after a thread is archived or goes idle. Deleting a PVC is a controller action and is recorded in the audit log.
   - Cap on concurrently active pods (default 4). Requests about 250m/512Mi, limits about 2 CPU/4Gi. Spread across the 3 nodes.
   - PSS `restricted`.
   - agent-host runs under `tini` as PID 1: Node doesn't reap, so killed tool processes otherwise stay zombies.
-  - git identity: the session's gitconfig sets the GitHub App's bot name and noreply address. Without one, commits fail, and agent-config's rules stop the agent from inventing one.
+  - git config: the session's gitconfig sets `safe.directory '*'` (root-squashed NFS, above) and the GitHub App's bot name and noreply address. Without one, commits fail, and agent-config's rules stop the agent from inventing one.
 - **devbox image**: git, gh, node, go, python, jq, yq, kubectl, flux, kustomize and tofu. No sops: k3s-cluster keeps no secrets in git (Bitwarden + External Secrets since December 2026), and the two repos that still use SOPS (homeassistant-config, udm-pro) are decrypted only on my machine and in their own CI. Versions pinned and digest-pinned, bumped by Renovate. Pods cannot run Docker builds (no privileged mode); CI handles images.
 - **Skills and config**:
   - At pod start, `jcwearn/agent-config` is cloned into `~/.claude` (rules, skills, settings) at main HEAD.
@@ -158,7 +158,7 @@ Results: `docs/plans/agent-hub/spike-findings.md`. All checks ran on the cluster
 - New repo: Go controller with `controller` and `migrate` subcommands, Vite/React/Tailwind/shadcn SPA embedded via `embed`, migrations, CI copied from medic (shared `jcwearn/workflows` go-ci, codegen check, image build, labelled release), and a Renovate entry.
 - k3s-cluster: `apps/agent-hub/` (use the `/add-app` skill) with:
   - `infrastructure/csi-driver-nfs/storageclass-sandbox.yaml` (`onDelete: delete`, share `/mnt/pool/k8s-nfs-sandbox`; follow how the Loki class was added in #999)
-  - truenas-infra (OpenTofu): the `k8s-nfs-sandbox` dataset, its refquota, its NFS export (mapall to uid/gid 1000) and a short snapshot tier in `snapshots.tf`. This PR has to land before the k3s-cluster PR.
+  - truenas-infra (OpenTofu): the `k8s-nfs-sandbox` dataset, its refquota, its NFS export (root/root squash, like `k8s-nfs`) and a short snapshot tier in `snapshots.tf`. This PR has to land before the k3s-cluster PR.
   - namespace, deployment, service, httproute and securitypolicy
   - CNPG postgresql with R2 backup on a free cron slot
   - ExternalSecrets through `/add-secret` (Claude token, GitHub App key, OIDC client secret; R2 backup credentials from `bitwarden-cloudflare`'s `shared.postgres-backup-r2.*`), with the Flux Kustomization depending on `external-secrets-store`; NetworkPolicy, RBAC (controller may create pods, PVCs and Secrets in its own namespace only)

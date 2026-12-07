@@ -4,6 +4,8 @@
 export interface Thread {
   id: number
   title: string
+  /** The pinned model; absent for agent-config's default. */
+  model?: string
   createdBy: string
   createdAt: string
   updatedAt: string
@@ -22,6 +24,16 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await send(method, path, body)
+  return (await res.json()) as T
+}
+
+/** request for endpoints that answer 202 or 204 with nothing the UI needs. */
+async function command(method: string, path: string, body?: unknown): Promise<void> {
+  await send(method, path, body)
+}
+
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
   const res = await fetch(path, {
     method,
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -37,7 +49,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
     throw new ApiError(res.status, message)
   }
-  return (await res.json()) as T
+  return res
 }
 
 export async function getMe(): Promise<string> {
@@ -54,4 +66,41 @@ export function createThread(title = ''): Promise<Thread> {
 
 export function renameThread(id: number, title: string): Promise<Thread> {
   return request<Thread>('PATCH', `/api/threads/${id}`, { title })
+}
+
+// Chat. Results arrive on the thread's event stream (see events.ts), so most
+// calls return nothing.
+
+/** Queues a message. clientId makes a retry harmless. */
+export function sendMessage(threadId: number, clientId: string, text: string): Promise<void> {
+  return command('POST', `/api/threads/${threadId}/messages`, { clientId, text })
+}
+
+export function interrupt(threadId: number): Promise<void> {
+  return command('POST', `/api/threads/${threadId}/interrupt`)
+}
+
+export function stopTask(threadId: number, taskId: string): Promise<void> {
+  return command('POST', `/api/threads/${threadId}/tasks/${encodeURIComponent(taskId)}/stop`)
+}
+
+/** Pins the thread's model, or returns it to the default with null. */
+export function setModel(threadId: number, model: string | null): Promise<Thread> {
+  return request<Thread>('PATCH', `/api/threads/${threadId}/model`, { model })
+}
+
+export function decidePermission(
+  threadId: number,
+  requestId: string,
+  allow: boolean,
+  message = '',
+): Promise<void> {
+  return command('POST', `/api/threads/${threadId}/permissions/${encodeURIComponent(requestId)}`, {
+    allow,
+    message,
+  })
+}
+
+export function stopSession(threadId: number): Promise<void> {
+  return command('POST', `/api/threads/${threadId}/session/stop`)
 }

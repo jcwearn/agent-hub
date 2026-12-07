@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, createThread, listThreads, renameThread } from './api'
+import {
+  ApiError,
+  createThread,
+  interrupt,
+  listThreads,
+  renameThread,
+  sendMessage,
+  setModel,
+  stopSession,
+  stopTask,
+} from './api'
 
 function respond(status: number, body: string, contentType = 'application/json') {
   // A fresh Response per call: a body can be read only once.
@@ -49,5 +59,38 @@ describe('api', () => {
     const err = await listThreads().catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ApiError)
     expect((err as ApiError).status).toBe(403)
+  })
+
+  it('sends chat commands to their endpoints', async () => {
+    const fetchMock = vi.fn(
+      async (_input: string, _init?: RequestInit) => new Response(null, { status: 204 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await sendMessage(4, 'c1', 'hi')
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/threads/4/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"clientId":"c1","text":"hi"}',
+    })
+    await interrupt(4)
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/threads/4/interrupt', {
+      method: 'POST',
+      headers: undefined,
+      body: undefined,
+    })
+    await stopTask(4, 'task/1')
+    expect(fetchMock.mock.lastCall?.[0]).toBe('/api/threads/4/tasks/task%2F1/stop')
+    await stopSession(4)
+    expect(fetchMock.mock.lastCall?.[0]).toBe('/api/threads/4/session/stop')
+  })
+
+  it('sets the model, null for the default', async () => {
+    const fetchMock = respond(200, '{"id":4,"title":"t"}')
+    await setModel(4, null)
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/threads/4/model', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"model":null}',
+    })
   })
 })

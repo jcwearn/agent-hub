@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Route, Routes, useNavigate, useParams } from 'react-router'
 import { Menu, MessageSquarePlus } from 'lucide-react'
 
+import { ChatView } from '@/components/chat/ChatView'
 import { Sidebar } from '@/components/Sidebar'
 import { ThreadTitle } from '@/components/ThreadTitle'
 import { Button } from '@/components/ui/button'
@@ -39,10 +40,14 @@ export function App() {
     }
   }, [navigate])
 
-  const onRename = useCallback(async (id: number, title: string) => {
-    const t = await renameThread(id, title)
+  const onThread = useCallback((t: Thread) => {
     setThreads((prev) => prev?.map((p) => (p.id === t.id ? t : p)) ?? null)
   }, [])
+
+  const onRename = useCallback(
+    async (id: number, title: string) => onThread(await renameThread(id, title)),
+    [onThread],
+  )
 
   const sidebar = (onNavigate?: () => void) => (
     <Sidebar
@@ -85,6 +90,7 @@ export function App() {
               <ThreadPage
                 threads={threads}
                 onRename={onRename}
+                onThread={onThread}
                 drawer={<Drawer open={drawerOpen} onOpenChange={setDrawerOpen} sidebar={sidebar} />}
               />
             }
@@ -178,10 +184,12 @@ function Empty({ creating, onCreate }: { creating: boolean; onCreate: () => void
 function ThreadPage({
   threads,
   onRename,
+  onThread,
   drawer,
 }: {
   threads: Thread[] | null
   onRename: (id: number, title: string) => Promise<void>
+  onThread: (t: Thread) => void
   drawer: React.ReactNode
 }) {
   const { id } = useParams()
@@ -212,12 +220,7 @@ function ThreadPage({
         />
       }
     >
-      <Centered>
-        <p>No agent is attached yet.</p>
-        <p className="max-w-sm">
-          Sessions arrive in the next phase: this thread will get its own workspace and chat.
-        </p>
-      </Centered>
+      <ChatView key={thread.id} thread={thread} onThread={onThread} />
     </Page>
   )
 }

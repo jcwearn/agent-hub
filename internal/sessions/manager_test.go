@@ -125,12 +125,14 @@ func (f *fakeStore) RunningTurn(_ context.Context, threadID int64) (store.Turn, 
 	return store.Turn{}, store.ErrNotFound
 }
 
-func (f *fakeStore) EndTurn(_ context.Context, id int64, status string, _ json.RawMessage, reason string) (store.Turn, error) {
+func (f *fakeStore) EndTurn(_ context.Context, id int64, status string, _ json.RawMessage, reason string) (store.Turn, store.Event, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	t := &f.turns[id-1]
 	t.Status, t.FailureReason = status, reason
-	return *t, nil
+	e := store.Event{ThreadID: t.ThreadID, Seq: int64(len(f.events) + 1), TurnID: &t.ID, Kind: store.EventTurnEnded}
+	f.events = append(f.events, e)
+	return *t, e, nil
 }
 
 func (f *fakeStore) AppendEvent(_ context.Context, threadID int64, _ *int64, kind string, payload json.RawMessage) (store.Event, error) {

@@ -32,7 +32,8 @@ func writeStoreError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "thread not found")
-	case errors.Is(err, store.ErrInvalidTitle):
+	case errors.Is(err, store.ErrInvalidTitle), errors.Is(err, store.ErrInvalidMessage),
+		errors.Is(err, store.ErrInvalidClientID), errors.Is(err, store.ErrInvalidModel):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	default:
 		slog.Error("store", "method", r.Method, "path", r.URL.Path, "err", err)
@@ -41,7 +42,11 @@ func writeStoreError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	return decodeLimit(w, r, v, maxBody)
+}
+
+func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")

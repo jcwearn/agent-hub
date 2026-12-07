@@ -3,6 +3,7 @@ module github.com/jcwearn/agent-hub
 go 1.27.0
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/fergusstrange/embedded-postgres/v2 v2.0.1
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/prometheus/client_golang v1.25.0

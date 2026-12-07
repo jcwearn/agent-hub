@@ -37,6 +37,9 @@ export class Host {
   #log: (msg: string) => void
   #q: Query | null = null
   #queue: Queued[] = []
+  /** Every message id ever queued: the controller resends what is still
+   * queued on each reconnect, and a message must reach the SDK once. */
+  #seen = new Set<number>()
   #wake: (() => void) | null = null
   #approvals = new Map<string, (d: Decision) => void>()
   #turn: StateFrame['turn'] = 'idle'
@@ -66,6 +69,8 @@ export class Host {
   async handle(frame: DownFrame): Promise<void> {
     switch (frame.type) {
       case 'user':
+        if (this.#seen.has(frame.messageId)) return
+        this.#seen.add(frame.messageId)
         this.#queue.push({ messageId: frame.messageId, text: frame.text })
         this.#wake?.()
         return

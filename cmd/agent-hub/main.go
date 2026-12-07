@@ -24,7 +24,9 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/jcwearn/agent-hub/internal/broker"
 	"github.com/jcwearn/agent-hub/internal/credproxy"
+	"github.com/jcwearn/agent-hub/internal/relay"
 	"github.com/jcwearn/agent-hub/internal/server"
 	"github.com/jcwearn/agent-hub/internal/sessions"
 	"github.com/jcwearn/agent-hub/internal/store"
@@ -80,42 +82,59 @@ func runController(ctx context.Context) error {
 
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
-		return server.New(st, authFromEnv(os.Getenv), web.Dist()).Run(ctx, envOr("LISTEN_ADDR", ":8080"))
-	})
-	g.Go(func() error {
 		return server.Serve(ctx, "metrics", envOr("METRICS_ADDR", ":9090"), promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	})
 
-	if !sessionsOn {
+	opts := authFromEnv(os.Getenv)
+	if sessionsOn {
+		chat, sessionHandler, err := startSessions(ctx, g, sessCfg, st, reg)
+		if err != nil {
+			return err
+		}
+		opts.Chat = chat
+		g.Go(func() error {
+			return server.Serve(ctx, "sessions", envOr("SESSION_LISTEN_ADDR", ":8081"), sessionHandler)
+		})
+	} else {
 		slog.Warn("SESSION_IMAGE is not set: no session pods, so threads cannot run agents")
-		return g.Wait()
 	}
+	g.Go(func() error {
+		return server.New(st, opts, web.Dist()).Run(ctx, envOr("LISTEN_ADDR", ":8080"))
+	})
+	return g.Wait()
+}
+
+// startSessions starts the session manager, and returns the chat API's
+// dependencies and the handler for session pods' port. That port has no UI
+// authentication: each request carries its session's bearer token. It
+// serves the relay's WebSocket and the credential proxy.
+func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, st *store.Store, reg *prometheus.Registry) (*server.Chat, http.Handler, error) {
 	proxyCfg, err := proxyFromEnv(os.Getenv)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	proxy, err := credproxy.New(proxyCfg, reg)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	kube, err := kubeClient()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	mgr := sessions.New(sessCfg, st, kube, reg)
+	b := broker.New()
+	mgr := sessions.New(cfg, st, kube, reg)
+	mgr.OnEvent = b.PublishEvent
+	rel := relay.New(st, b, mgr.Heartbeat)
 	g.Go(func() error {
 		mgr.Run(ctx)
 		return nil
 	})
-	// Session pods' port: no UI authentication, only their own bearer tokens.
-	// The relay (WebSocket) and credential proxy mount here.
-	sessionMux := http.NewServeMux()
-	sessionMux.Handle("/anthropic/", http.StripPrefix("/anthropic", proxy))
-	g.Go(func() error {
-		return server.Serve(ctx, "sessions", envOr("SESSION_LISTEN_ADDR", ":8081"),
-			sessions.Authenticate(st, mgr.Heartbeat, sessionMux))
-	})
-	return g.Wait()
+
+	mux := http.NewServeMux()
+	mux.Handle("/anthropic/", http.StripPrefix("/anthropic", proxy))
+	mux.Handle("GET /session/ws", rel)
+	return &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b},
+		sessions.Authenticate(st, mgr.Heartbeat, mux), nil
 }
 
 // proxyFromEnv reads the credential proxy's configuration. CLAUDE_TOKEN_ISSUED

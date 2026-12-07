@@ -1,0 +1,113 @@
+package relay
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+// The frames the controller and agent-host exchange over the session
+// WebSocket, mirroring agent-host/src/protocol.ts. Both sides' tests decode
+// the fixtures in testdata/protocol/, so the two stay in step.
+
+// up is any frame from agent-host. Which fields are set depends on Type.
+// Message is the SDK message for sdk and delta frames, and a string for error
+// frames.
+type up struct {
+	Type       string          `json:"type"`
+	Seq        int64           `json:"seq"`
+	ResumeID   *string         `json:"resumeId"`
+	SDKVersion string          `json:"sdkVersion"`
+	Message    json.RawMessage `json:"message"`
+	Turn       string          `json:"turn"`
+	Tasks      []string        `json:"tasks"`
+	MessageID  int64           `json:"messageId"`
+	ID         string          `json:"id"`
+	ToolName   string          `json:"toolName"`
+	Input      json.RawMessage `json:"input"`
+	Title      string          `json:"title"`
+	Reason     string          `json:"reason"`
+}
+
+// parseUp decodes and checks a frame from agent-host.
+func parseUp(raw []byte) (up, error) {
+	var f up
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return f, err
+	}
+	var ok bool
+	switch f.Type {
+	case "hello":
+		ok = f.SDKVersion != ""
+	case "delta":
+		ok = isObject(f.Message)
+	case "sdk":
+		ok = f.Seq > 0 && isObject(f.Message)
+	case "state":
+		ok = f.Seq > 0 && (f.Turn == "idle" || f.Turn == "running" || f.Turn == "requires_action") && f.Tasks != nil
+	case "delivered":
+		ok = f.Seq > 0 && f.MessageID > 0
+	case "permission_request":
+		ok = f.Seq > 0 && f.ID != "" && f.ToolName != "" && isObject(f.Input)
+	case "error":
+		var s string
+		ok = f.Seq > 0 && json.Unmarshal(f.Message, &s) == nil
+	default:
+		return f, fmt.Errorf("unknown frame type %q", f.Type)
+	}
+	if !ok {
+		return f, fmt.Errorf("malformed %s frame", f.Type)
+	}
+	return f, nil
+}
+
+func isObject(raw json.RawMessage) bool {
+	var m map[string]json.RawMessage
+	return json.Unmarshal(raw, &m) == nil && m != nil
+}
+
+// errorText is an error frame's message.
+func (f up) errorText() string {
+	var s string
+	_ = json.Unmarshal(f.Message, &s)
+	return s
+}
+
+// Frames to agent-host.
+
+type welcomeFrame struct {
+	Type  string `json:"type"`
+	Acked int64  `json:"acked"`
+}
+
+type ackFrame struct {
+	Type string `json:"type"`
+	Seq  int64  `json:"seq"`
+}
+
+type userFrame struct {
+	Type      string `json:"type"`
+	MessageID int64  `json:"messageId"`
+	Text      string `json:"text"`
+}
+
+type interruptFrame struct {
+	Type string `json:"type"`
+}
+
+type stopTaskFrame struct {
+	Type   string `json:"type"`
+	TaskID string `json:"taskId"`
+}
+
+// setModelFrame's nil Model returns the session to the default model.
+type setModelFrame struct {
+	Type  string  `json:"type"`
+	Model *string `json:"model"`
+}
+
+type permissionDecisionFrame struct {
+	Type    string `json:"type"`
+	ID      string `json:"id"`
+	Allow   bool   `json:"allow"`
+	Message string `json:"message,omitempty"`
+}

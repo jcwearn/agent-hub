@@ -6,7 +6,7 @@
 |-------|--------|---------|-------|
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
-| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 (#8), 2.1 (#9) and 2.2 (#10, v0.3.0) and 2.3 (#11) merged; 2.4 credential proxy in review |
+| 2. Session runtime and chat | In Progress | 2026-12-07 | Steps 2.0–2.6 and K1–K2 in plan.md; 2.0 (#8), 2.1 (#9), 2.2 (#10, v0.3.0), 2.3 (#11) and 2.4 (#12) merged; 2.5 relay and chat API in review |
 | 3. Guardrails and credential isolation | Not Started | — | — |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
@@ -178,3 +178,61 @@
   it can't read the token.
 
   Next: 2.5 (relay, persistence, SSE, chat API).
+- 2026-12-07: 2.5 (relay, persistence, SSE, chat API). New packages: `internal/relay`,
+  `internal/broker`, `internal/store/storetest`, plus the chat endpoints in `internal/server/chat.go`.
+  The dependency `coder/websocket` was approved in the plan.
+
+  Two answers to questions the plan left open:
+  - **When the SDK takes a message sent mid-turn.** The SDK's `streamInput` pulls each message from
+    the prompt generator as soon as it's yielded, and writes it to the CLI's stdin. So `delivered`
+    means "handed to the CLI". The CLI then decides whether the message joins the running turn or
+    starts the next one. To check live in K2: what a mid-turn message looks like in the transcript,
+    and whether the next turn is labelled correctly (see `pendingUser` below).
+  - **Hijacked connections and `ReadTimeout`.** They don't inherit it: net/http clears the read
+    deadline once a handler is running. The chat tests run the servers with a 300ms `ReadTimeout`
+    and outlast it, so a regression would fail them.
+
+  Turns are derived like this:
+  - A `delivered` frame with no turn running starts a user turn.
+  - `state: running`, or an `assistant` message, with no turn running starts an agent turn, unless
+    a delivery is pending (`pendingUser`). In that case the turn is labelled the user's.
+  - A `result` ends the turn: completed, interrupted (if an interrupt was sent), or failed. A
+    `state: idle` ends any turn still open, in case the result never came.
+  - `StartTurn`/`EndTurn` now append `turn_started`/`turn_ended` events in the same transaction.
+    The manager publishes the `turn_ended` it causes, so a crash shows in the transcript too.
+
+  Exactly-once despite resends:
+  - New column `sessions.host_acked` (migration 0005). The welcome sends it, so the host knows
+    where to resume.
+  - `AppendHostEvent` stores an event and acks its frame in one transaction. Frames without an
+    event are applied first and acked after, so a resend after a controller crash is harmless.
+  - agent-host now ignores a `user` frame whose message id it has already queued. The controller
+    resends every still-queued message on each hello.
+
+  Persistence:
+  - Complete SDK messages are stored as `sdk` events. Over 1 MiB, a marker
+    (`type`, `uuid`, `truncated`, `bytes`) is stored instead.
+  - If Postgres refuses a payload (say, a `\u0000` in a string), a `unstorable` marker is stored,
+    so the host doesn't resend the frame forever.
+  - Deltas are published live only, as SSE `event: delta` with no id.
+
+  Other event kinds: `agent_state` (turn and non-ambient tasks), `permission_request`,
+  `permission_decision` (with who decided), `agent_error`.
+
+  SSE:
+  - Subscribe first, then replay after `Last-Event-ID` (or `?after=`) in pages of 500, then stream
+    live.
+  - An event that arrives out of order or after a gap is filled in from the database, so a client
+    sees every seq exactly once, in order.
+  - A subscriber more than 1024 messages behind is dropped. Its client reconnects with
+    `Last-Event-ID`.
+
+  API changes:
+  - `MarkMessageDelivered`/`MarkMessageFailed` now take the thread id, so a host can settle only
+    its own thread's messages.
+  - When every session is busy, the message is marked failed and the POST gets 503.
+  - Controls sent while the host isn't connected get 409.
+  - No `set_mode` endpoint yet: that's Phase 4.
+  - The chat endpoints answer 503 when sessions are off.
+
+  Next: 2.6 (chat UI, and delete `spike/`).

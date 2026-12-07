@@ -90,6 +90,23 @@ test("a user frame reaches the SDK's prompt stream and is reported delivered", a
   await done
 })
 
+test('a message sent again (after a reconnect) reaches the SDK once', async () => {
+  const { fake, host, sent, done } = harness()
+  await host.handle({ type: 'user', messageId: 1, text: 'a' })
+  await host.handle({ type: 'user', messageId: 1, text: 'a' })
+  await fake.prompt.next()
+  await host.handle({ type: 'user', messageId: 1, text: 'a' })
+  await host.handle({ type: 'user', messageId: 2, text: 'b' })
+  const next = await fake.prompt.next()
+  assert.equal((next.value as { message: { content: string } }).message.content, 'b')
+  assert.deepEqual(
+    sent.filter((f) => f.type === 'delivered').map((f) => (f as { messageId: number }).messageId),
+    [1, 2],
+  )
+  fake.end()
+  await done
+})
+
 test('messages queued before the SDK pulls are delivered in order, one pull each', async () => {
   const { fake, host, sent, done } = harness()
   await host.handle({ type: 'user', messageId: 1, text: 'a' })

@@ -35,6 +35,9 @@ type Options struct {
 	// Locked refuses every request but the health checks: authentication is
 	// not configured, and an open UI was not asked for.
 	Locked bool
+	// Chat serves the chat API. Nil when sessions are off: the chat
+	// endpoints then answer 503.
+	Chat *Chat
 }
 
 // Server holds the HTTP handlers.
@@ -63,6 +66,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/threads", s.createThread)
 	mux.HandleFunc("GET /api/threads/{id}", s.getThread)
 	mux.HandleFunc("PATCH /api/threads/{id}", s.renameThread)
+	s.chatRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")
 	})

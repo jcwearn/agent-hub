@@ -33,7 +33,8 @@ func writeStoreError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "thread not found")
 	case errors.Is(err, store.ErrInvalidTitle), errors.Is(err, store.ErrInvalidMessage),
-		errors.Is(err, store.ErrInvalidClientID), errors.Is(err, store.ErrInvalidModel):
+		errors.Is(err, store.ErrInvalidClientID), errors.Is(err, store.ErrInvalidModel),
+		errors.Is(err, store.ErrInvalidMode):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	default:
 		slog.Error("store", "method", r.Method, "path", r.URL.Path, "err", err)

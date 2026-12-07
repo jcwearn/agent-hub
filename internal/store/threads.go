@@ -20,6 +20,21 @@ var ErrInvalidTitle = errors.New("title must be 1 to 200 characters")
 // ErrInvalidModel is returned for a model name that is too long or has spaces.
 var ErrInvalidModel = errors.New("model must be at most 100 characters, with no spaces")
 
+// ErrInvalidMode is returned for a permission mode the hub does not offer.
+var ErrInvalidMode = errors.New("mode must be default, acceptEdits or plan")
+
+// Permission modes a thread can be in. A new thread starts in ModeAcceptEdits.
+const (
+	ModeDefault     = "default"
+	ModeAcceptEdits = "acceptEdits"
+	ModePlan        = "plan"
+)
+
+// ValidMode reports whether mode is one the hub offers.
+func ValidMode(mode string) bool {
+	return mode == ModeDefault || mode == ModeAcceptEdits || mode == ModePlan
+}
+
 // MaxModelLen is the longest model name the schema accepts.
 const MaxModelLen = 100
 
@@ -30,21 +45,23 @@ const MaxTitleLen = 200
 const DefaultTitle = "New thread"
 
 // Thread is one conversation. Model is the model pinned from the picker,
-// empty for agent-config's default.
+// empty for agent-config's default. Mode is the permission mode its sessions
+// start in.
 type Thread struct {
 	ID        int64     `json:"id"`
 	Title     string    `json:"title"`
 	Model     string    `json:"model,omitempty"`
+	Mode      string    `json:"mode"`
 	CreatedBy string    `json:"createdBy"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-const threadColumns = `id, title, coalesce(model, ''), created_by, created_at, updated_at`
+const threadColumns = `id, title, coalesce(model, ''), mode, created_by, created_at, updated_at`
 
 func scanThread(row pgx.Row) (Thread, error) {
 	var t Thread
-	err := row.Scan(&t.ID, &t.Title, &t.Model, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt)
+	err := row.Scan(&t.ID, &t.Title, &t.Model, &t.Mode, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -117,4 +134,13 @@ func (s *Store) SetThreadModel(ctx context.Context, id int64, model string) (Thr
 	}
 	return scanThread(s.pool.QueryRow(ctx,
 		`UPDATE threads SET model = nullif($2, '') WHERE id = $1 RETURNING `+threadColumns, id, model))
+}
+
+// SetThreadMode sets the permission mode the thread's sessions start in.
+func (s *Store) SetThreadMode(ctx context.Context, id int64, mode string) (Thread, error) {
+	if !ValidMode(mode) {
+		return Thread{}, ErrInvalidMode
+	}
+	return scanThread(s.pool.QueryRow(ctx,
+		`UPDATE threads SET mode = $2 WHERE id = $1 RETURNING `+threadColumns, id, mode))
 }

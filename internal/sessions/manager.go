@@ -220,14 +220,14 @@ func (m *Manager) Ensure(ctx context.Context, threadID int64, actor string) (sto
 	if err != nil {
 		return store.Session{}, err
 	}
-	if err := m.createPod(ctx, sess, token, th.Model); err != nil {
+	if err := m.createPod(ctx, sess, token, th.Model, th.Mode); err != nil {
 		m.end(ctx, sess, store.SessionCrashed, outcomeFailedStart, actorController, "could not create the pod: "+err.Error())
 		return store.Session{}, fmt.Errorf("start session: %w", err)
 	}
 
 	m.Heartbeat(sess.ID)
 	m.metrics.started.Inc()
-	m.audit(ctx, actor, threadID, "session.start", "pod/"+name, "", map[string]any{"session": sess.ID, "model": th.Model})
+	m.audit(ctx, actor, threadID, "session.start", "pod/"+name, "", map[string]any{"session": sess.ID, "model": th.Model, "mode": th.Mode})
 	m.event(ctx, sess, store.SessionStarting, "")
 	slog.Info("session started", "thread", threadID, "session", sess.ID, "pod", name)
 	return sess, nil
@@ -280,12 +280,12 @@ func (m *Manager) ensurePVC(ctx context.Context, threadID int64, actor string) e
 	return nil
 }
 
-func (m *Manager) createPod(ctx context.Context, s store.Session, token, model string) error {
+func (m *Manager) createPod(ctx context.Context, s store.Session, token, model, mode string) error {
 	if _, err := m.kube.CoreV1().Secrets(m.cfg.Namespace).Create(ctx,
 		buildSecret(m.cfg, s.ThreadID, s.ID, s.Pod, token), metav1.CreateOptions{}); err != nil {
 		return err
 	}
-	_, err := m.kube.CoreV1().Pods(m.cfg.Namespace).Create(ctx, buildPod(m.cfg, s.ThreadID, s.ID, s.Pod, model), metav1.CreateOptions{})
+	_, err := m.kube.CoreV1().Pods(m.cfg.Namespace).Create(ctx, buildPod(m.cfg, s.ThreadID, s.ID, s.Pod, model, mode), metav1.CreateOptions{})
 	return err
 }
 

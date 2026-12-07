@@ -32,13 +32,19 @@ export interface DeltaFrame {
   message: SDKMessage
 }
 
-/** Whether the agent is busy: a turn is running, or tasks are in the background. */
+/** The permission modes the hub offers. */
+export type Mode = 'default' | 'acceptEdits' | 'plan'
+
+/** Whether the agent is busy (a turn is running, or tasks are in the
+ * background), and the permission mode it is in. */
 export interface StateFrame {
   type: 'state'
   seq: number
   turn: 'idle' | 'running' | 'requires_action'
   /** Ids of live background tasks. */
   tasks: string[]
+  /** The SDK's permission mode, as it last reported it. */
+  mode: string
 }
 
 /** The SDK took a queued user message from the input stream. */
@@ -57,6 +63,8 @@ export interface PermissionRequestFrame {
   input: Record<string, unknown>
   title?: string
   reason?: string
+  /** The SDK's suggested rules for "don't ask again" (PermissionUpdate[]). */
+  suggestions?: unknown[]
 }
 
 /** agent-host's policy refused a tool call before it ran. */
@@ -125,7 +133,7 @@ export interface SetModelFrame {
 
 export interface SetModeFrame {
   type: 'set_mode'
-  mode: 'default' | 'acceptEdits' | 'plan'
+  mode: Mode
 }
 
 export interface PermissionDecisionFrame {
@@ -134,6 +142,12 @@ export interface PermissionDecisionFrame {
   allow: boolean
   /** Told to the model on a deny. */
   message?: string
+  /** AskUserQuestion's answers, keyed by question text. Only with allow. */
+  answers?: Record<string, string>
+  /** The mode to switch to before the tool runs (approving a plan). Only with allow. */
+  mode?: Mode
+  /** Apply the request's suggested allow rules for the rest of the session. Only with allow. */
+  remember?: boolean
 }
 
 export type DownFrame =
@@ -147,6 +161,12 @@ export type DownFrame =
   | PermissionDecisionFrame
 
 const modes = new Set(['default', 'acceptEdits', 'plan'])
+
+const isAnswers = (v: unknown): boolean =>
+  typeof v === 'object' &&
+  v !== null &&
+  !Array.isArray(v) &&
+  Object.values(v).every((a) => typeof a === 'string')
 
 /** Parses and checks a frame from the controller, or throws. */
 export function parseDown(raw: string): DownFrame {
@@ -174,7 +194,11 @@ export function parseDown(raw: string): DownFrame {
         return (
           typeof r.id === 'string' &&
           typeof r.allow === 'boolean' &&
-          (r.message === undefined || typeof r.message === 'string')
+          (r.message === undefined || typeof r.message === 'string') &&
+          (r.answers === undefined || isAnswers(r.answers)) &&
+          (r.mode === undefined || modes.has(r.mode as string)) &&
+          (r.remember === undefined || typeof r.remember === 'boolean') &&
+          (r.allow || (r.answers === undefined && r.mode === undefined && !r.remember))
         )
       default:
         return false

@@ -6,13 +6,14 @@ import type {
   Options,
   PermissionMode,
   PermissionResult,
+  PermissionUpdate,
   Query,
   SDKMessage,
   SDKUserMessage,
   query,
 } from '@anthropic-ai/claude-agent-sdk'
 import { checkCommand, managedSettings } from './policy.ts'
-import type { DownFrame, StateFrame } from './protocol.ts'
+import type { DownFrame, PermissionDecisionFrame, StateFrame } from './protocol.ts'
 import type { Outgoing } from './relay.ts'
 
 export interface HostOptions {
@@ -33,7 +34,18 @@ interface Queued {
   text: string
 }
 
-type Decision = { allow: boolean; message?: string }
+type Decision = Pick<PermissionDecisionFrame, 'allow' | 'message' | 'answers' | 'mode' | 'remember'>
+
+/** The suggestions "don't ask again" applies: allow rules only, and only for
+ * this session. Settings files are not written, and suggestions that would
+ * change the mode or add directories are left out. */
+export function rememberable(suggestions: PermissionUpdate[] | undefined): PermissionUpdate[] {
+  return (suggestions ?? []).flatMap((s): PermissionUpdate[] =>
+    (s.type === 'addRules' || s.type === 'replaceRules') && s.behavior === 'allow'
+      ? [{ type: 'addRules', rules: s.rules, behavior: 'allow', destination: 'session' }]
+      : [],
+  )
+}
 
 export class Host {
   #opts: HostOptions
@@ -47,12 +59,14 @@ export class Host {
   #approvals = new Map<string, (d: Decision) => void>()
   #turn: StateFrame['turn'] = 'idle'
   #tasks: string[] = []
+  #mode: string
   /** Once the SDK reports its own state, the host stops inferring it. */
   #sdkReportsState = false
 
   constructor(opts: HostOptions) {
     this.#opts = opts
     this.#log = opts.log ?? ((msg) => console.error(`host: ${msg}`))
+    this.#mode = opts.options.permissionMode ?? 'default'
   }
 
   /** Runs the session until the SDK's stream ends, which only a failure causes. */
@@ -91,7 +105,7 @@ export class Host {
           this.#log(`decision for unknown permission request ${frame.id}`)
           return
         }
-        resolve({ allow: frame.allow, message: frame.message })
+        resolve(frame)
         return
       }
     }
@@ -110,6 +124,7 @@ export class Host {
           return
         case 'set_mode':
           await q.setPermissionMode(frame.mode as PermissionMode)
+          this.#setMode(frame.mode)
           return
       }
     } catch (err) {
@@ -127,7 +142,7 @@ export class Host {
         continue
       }
       this.#opts.send({ type: 'delivered', messageId: next.messageId })
-      if (!this.#sdkReportsState) this.#setState('running', this.#tasks)
+      if (!this.#sdkReportsState) this.#setState('running', this.#tasks, this.#mode)
       yield {
         type: 'user',
         message: { role: 'user', content: next.text },
@@ -146,33 +161,44 @@ export class Host {
       switch (msg.subtype) {
         case 'init':
           this.#opts.saveSessionId(msg.session_id)
+          this.#setMode(msg.permissionMode)
+          break
+        case 'status':
+          if (msg.permissionMode) this.#setMode(msg.permissionMode)
           break
         case 'session_state_changed':
           this.#sdkReportsState = true
-          this.#setState(msg.state, this.#tasks)
+          this.#setState(msg.state, this.#tasks, this.#mode)
           break
         case 'background_tasks_changed':
           this.#setState(
             this.#turn,
             msg.tasks.filter((t) => !t.ambient).map((t) => t.task_id),
+            this.#mode,
           )
           break
       }
     } else if (msg.type === 'result' && !this.#sdkReportsState) {
-      this.#setState('idle', this.#tasks)
+      this.#setState('idle', this.#tasks, this.#mode)
     }
   }
 
-  #setState(turn: StateFrame['turn'], tasks: string[]): void {
+  #setMode(mode: string | undefined): void {
+    if (mode) this.#setState(this.#turn, this.#tasks, mode)
+  }
+
+  #setState(turn: StateFrame['turn'], tasks: string[], mode: string): void {
     if (
       turn === this.#turn &&
+      mode === this.#mode &&
       tasks.length === this.#tasks.length &&
       tasks.every((t, i) => t === this.#tasks[i])
     )
       return
     this.#turn = turn
     this.#tasks = tasks
-    this.#opts.send({ type: 'state', turn, tasks })
+    this.#mode = mode
+    this.#opts.send({ type: 'state', turn, tasks, mode })
   }
 
   /** Refuses Bash commands agent-hub never allows, telling the model why and
@@ -202,9 +228,15 @@ export class Host {
   async #canUseTool(
     toolName: string,
     input: Record<string, unknown>,
-    opts: { signal: AbortSignal; title?: string; decisionReason?: string },
+    opts: {
+      signal: AbortSignal
+      title?: string
+      decisionReason?: string
+      suggestions?: PermissionUpdate[]
+    },
   ): Promise<PermissionResult> {
     const id = randomUUID()
+    const suggestions = opts.suggestions?.length ? opts.suggestions : undefined
     const decision = await new Promise<Decision>((resolve) => {
       this.#approvals.set(id, resolve)
       opts.signal.addEventListener(
@@ -219,11 +251,28 @@ export class Host {
         input,
         title: opts.title,
         reason: opts.decisionReason,
+        suggestions,
       })
     })
     this.#approvals.delete(id)
     if (!decision.allow)
       return { behavior: 'deny', message: decision.message || 'Denied by the user.' }
-    return { behavior: 'allow', updatedInput: input }
+    // Approving a plan switches the mode before the session goes on, as
+    // Claude Code does.
+    if (decision.mode && this.#q) {
+      try {
+        await this.#q.setPermissionMode(decision.mode as PermissionMode)
+        this.#setMode(decision.mode)
+      } catch (err) {
+        this.#log(`set mode ${decision.mode}: ${String(err)}`)
+      }
+    }
+    const result: PermissionResult = {
+      behavior: 'allow',
+      updatedInput: decision.answers ? { ...input, answers: decision.answers } : input,
+    }
+    const rules = decision.remember ? rememberable(suggestions) : []
+    if (rules.length) result.updatedPermissions = rules
+    return result
   }
 }

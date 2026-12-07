@@ -70,7 +70,7 @@ func buildSecret(cfg Config, threadID, sessionID int64, pod, token string) *core
 // through the controller's proxies. The ServiceAccount token, which can only
 // read the cluster, is mounted only with KubeView; the kubelet projects it
 // short-lived and rotates it.
-func buildPod(cfg Config, threadID, sessionID int64, name, model string) *corev1.Pod {
+func buildPod(cfg Config, threadID, sessionID int64, name, model, mode string) *corev1.Pod {
 	no, yes := false, true
 	automount := cfg.KubeView
 	id := uid
@@ -96,6 +96,9 @@ func buildPod(cfg Config, threadID, sessionID int64, name, model string) *corev1
 	}
 	if model != "" {
 		env = append(env, corev1.EnvVar{Name: "MODEL", Value: model})
+	}
+	if mode != "" {
+		env = append(env, corev1.EnvVar{Name: "START_MODE", Value: mode})
 	}
 	l := sessionLabels(threadID, sessionID)
 

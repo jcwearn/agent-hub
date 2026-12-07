@@ -24,6 +24,7 @@ type ChatStore interface {
 	CreateMessage(ctx context.Context, threadID int64, clientID, text, createdBy string) (store.Message, *store.Event, error)
 	MarkMessageFailed(ctx context.Context, threadID, id int64, reason string) (*store.Event, error)
 	SetThreadModel(ctx context.Context, id int64, model string) (store.Thread, error)
+	SetThreadMode(ctx context.Context, id int64, mode string) (store.Thread, error)
 	EventsAfter(ctx context.Context, threadID, after int64, limit int) ([]store.Event, error)
 }
 
@@ -39,7 +40,8 @@ type Agents interface {
 	Interrupt(ctx context.Context, threadID int64) error
 	StopTask(ctx context.Context, threadID int64, taskID string) error
 	SetModel(ctx context.Context, threadID int64, model string) error
-	Decide(ctx context.Context, threadID int64, id string, allow bool, message, by string) error
+	SetMode(ctx context.Context, threadID int64, mode string) error
+	Decide(ctx context.Context, threadID int64, id string, d relay.Decision, by string) error
 }
 
 // Chat is what the chat API is built on.
@@ -66,6 +68,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 		"POST /api/threads/{id}/interrupt":               s.interrupt,
 		"POST /api/threads/{id}/tasks/{taskId}/stop":     s.stopTask,
 		"PATCH /api/threads/{id}/model":                  s.setModel,
+		"PATCH /api/threads/{id}/mode":                   s.setMode,
 		"POST /api/threads/{id}/permissions/{requestId}": s.decide,
 		"POST /api/threads/{id}/session/stop":            s.stopSession,
 		"GET /api/threads/{id}/events":                   s.events,
@@ -200,19 +203,52 @@ func (s *Server) setModel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, t)
 }
 
-type decisionBody struct {
-	Allow bool `json:"allow"`
-	// Message is told to the model when the request is denied.
-	Message string `json:"message"`
+type modeBody struct {
+	Mode string `json:"mode"`
 }
 
-func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
-	var body decisionBody
+// setMode sets the thread's permission mode, and switches a running session
+// to it.
+func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
+	chat, id := s.opts.Chat, s.chatID(r)
+	var body modeBody
 	if !decode(w, r, &body) {
 		return
 	}
-	err := s.opts.Chat.Agents.Decide(r.Context(), s.chatID(r), r.PathValue("requestId"), body.Allow,
-		strings.TrimSpace(body.Message), userFrom(r.Context()))
+	t, err := chat.Store.SetThreadMode(r.Context(), id, body.Mode)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	if err := chat.Agents.SetMode(r.Context(), id, t.Mode); err != nil && !errors.Is(err, relay.ErrNotConnected) {
+		slog.Warn("set mode", "thread", id, "err", err)
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+// maxAnswers bounds AskUserQuestion's answers: it asks at most 4 questions.
+const maxAnswers = 4
+
+// decide answers a permission request: allow or deny, with AskUserQuestion's
+// answers, a mode to switch to (approving a plan), or "don't ask again".
+func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
+	var d relay.Decision
+	if !decode(w, r, &d) {
+		return
+	}
+	d.Message = strings.TrimSpace(d.Message)
+	switch {
+	case d.Mode != "" && !store.ValidMode(d.Mode):
+		writeError(w, http.StatusUnprocessableEntity, store.ErrInvalidMode.Error())
+		return
+	case !d.Allow && (d.Mode != "" || d.Answers != nil || d.Remember):
+		writeError(w, http.StatusUnprocessableEntity, "answers, mode and remember go only with allow")
+		return
+	case len(d.Answers) > maxAnswers:
+		writeError(w, http.StatusUnprocessableEntity, "at most 4 answers")
+		return
+	}
+	err := s.opts.Chat.Agents.Decide(r.Context(), s.chatID(r), r.PathValue("requestId"), d, userFrom(r.Context()))
 	if err != nil {
 		writeAgentError(w, r, err)
 		return

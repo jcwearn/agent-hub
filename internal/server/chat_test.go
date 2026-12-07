@@ -483,6 +483,48 @@ func TestAgentStartedTurnAndControls(t *testing.T) {
 		t.Errorf("decision = %+v", decision)
 	}
 
+	// AskUserQuestion's answers, and approving a plan into a mode.
+	h.up(t, map[string]any{"type": "permission_request", "id": "req-2", "toolName": "AskUserQuestion", "input": map[string]any{"questions": []any{}},
+		"suggestions": []any{map[string]any{"type": "addRules", "behavior": "allow"}}})
+	var asked struct{ Suggestions []map[string]any }
+	_ = json.Unmarshal(live.expect(t, relay.EventPermissionRequest)[0].stored().Payload, &asked)
+	if len(asked.Suggestions) != 1 {
+		t.Errorf("suggestions not kept: %+v", asked)
+	}
+	if code, body := r.call(t, http.MethodPost, "/permissions/req-2", `{"allow":true,"answers":{"Which library?":"date-fns"},"remember":true}`); code != http.StatusNoContent {
+		t.Fatalf("decide with answers = %d %s", code, body)
+	}
+	if f := h.read(t); f["allow"] != true || f["remember"] != true || f["answers"].(map[string]any)["Which library?"] != "date-fns" {
+		t.Errorf("frame = %v", f)
+	}
+	var answered relay.Decision
+	_ = json.Unmarshal(live.expect(t, relay.EventPermissionDecision)[0].stored().Payload, &answered)
+	if answered.Answers["Which library?"] != "date-fns" || !answered.Remember {
+		t.Errorf("recorded decision = %+v", answered)
+	}
+	if code, _ := r.call(t, http.MethodPost, "/permissions/req-3", `{"allow":true,"mode":"acceptEdits"}`); code != http.StatusNoContent {
+		t.Fatal("approve with mode failed")
+	}
+	if f := h.read(t); f["mode"] != "acceptEdits" {
+		t.Errorf("frame = %v", f)
+	}
+	live.expect(t, relay.EventPermissionDecision)
+
+	// The mode: the picker stores it and tells the session; the session
+	// reporting a change (leaving plan mode) stores it too.
+	if code, body := r.call(t, http.MethodPatch, "/mode", `{"mode":"plan"}`); code != http.StatusOK || !strings.Contains(body, `"mode":"plan"`) {
+		t.Fatalf("set mode = %d %s", code, body)
+	}
+	if f := h.read(t); f["type"] != "set_mode" || f["mode"] != "plan" {
+		t.Errorf("frame = %v", f)
+	}
+	h.up(t, map[string]any{"type": "state", "turn": "idle", "tasks": []string{}, "mode": "default"})
+	var st struct{ Mode string }
+	_ = json.Unmarshal(live.expect(t, relay.EventAgentState)[0].stored().Payload, &st)
+	if th, _ := r.st.Thread(ctx, r.thread.ID); th.Mode != "default" || st.Mode != "default" {
+		t.Errorf("after the session reported default: thread mode %q, event mode %q", th.Mode, st.Mode)
+	}
+
 	// A policy refusal: audited, and in the transcript.
 	h.up(t, map[string]any{
 		"type": "policy_denied", "toolName": "Bash", "input": map[string]any{"command": "cd x && gh pr merge 1"},
@@ -557,6 +599,12 @@ func TestChatRequestChecks(t *testing.T) {
 		{http.MethodPost, "/messages", `{"clientId":"not-a-uuid","text":"hi"}`, http.StatusUnprocessableEntity},
 		{http.MethodPost, "/messages", `{"clientId":"44444444-4444-4444-8444-444444444444","text":"  "}`, http.StatusUnprocessableEntity},
 		{http.MethodPatch, "/model", `{"model":"has space"}`, http.StatusUnprocessableEntity},
+		{http.MethodPatch, "/mode", `{"mode":"bypassPermissions"}`, http.StatusUnprocessableEntity},
+		{http.MethodPost, "/permissions/r", `{"allow":true,"mode":"auto"}`, http.StatusUnprocessableEntity},
+		{http.MethodPost, "/permissions/r", `{"allow":false,"mode":"plan"}`, http.StatusUnprocessableEntity},
+		{http.MethodPost, "/permissions/r", `{"allow":false,"answers":{"q":"a"}}`, http.StatusUnprocessableEntity},
+		{http.MethodPost, "/permissions/r", `{"allow":false,"remember":true}`, http.StatusUnprocessableEntity},
+		{http.MethodPost, "/permissions/r", `{"allow":true,"answers":{"a":"1","b":"2","c":"3","d":"4","e":"5"}}`, http.StatusUnprocessableEntity},
 		{http.MethodGet, "/events?after=x", "", http.StatusBadRequest},
 	} {
 		if code, body := r.call(t, c.method, c.path, c.body); code != c.want {

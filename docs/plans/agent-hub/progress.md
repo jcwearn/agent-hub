@@ -654,3 +654,24 @@
     the SDK's peer).
 
   Next: 4.1 (decisions that carry answers, and the permission mode) once this docs PR merges.
+- 2026-12-07: 4.1 (decisions that carry answers, and the permission mode) in review.
+  - Protocol:
+    - `state` carries the SDK's `mode`. The host reads it from `init` and `status` messages and
+      after every mode change, and sends a state frame only when the turn, tasks or mode changed.
+    - `permission_request` carries the SDK's `suggestions`.
+    - `permission_decision` gains `answers`, `mode` and `remember`, accepted only with an allow.
+  - **A change from the plan:** the decision carries `answers`, not a whole `updatedInput`. The
+    host merges them into the tool's own input, so the controller can never rewrite a tool call.
+  - **"Don't ask again" is session-only.** Only `addRules`/`replaceRules` allow suggestions are
+    applied, rewritten as `addRules` with destination `session`. No settings file is written, and
+    `setMode` and `addDirectories` suggestions are dropped. `managedSettings` still outranks them.
+  - Approving with a mode calls `setPermissionMode` before the allow resolves (as verified in
+    Phase 0), then reports the new mode.
+  - Migration `0007_thread_mode.sql`: `threads.mode`, default `acceptEdits`, CHECKed to the
+    three modes. It's set by `PATCH /api/threads/{id}/mode` (which also sends `set_mode`) and
+    by the relay whenever a session reports a different mode, so approving a plan persists.
+    New pods get `START_MODE` from it.
+  - `POST …/permissions/{id}` takes `{allow, message, answers, mode, remember}`. A mode outside
+    the three, extras on a deny, or more than 4 answers get 422. The `permission_decision`
+    event records all of it.
+  - Next: 4.2 (plan card, question card, mode picker).

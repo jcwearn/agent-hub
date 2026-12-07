@@ -4,10 +4,12 @@
 # and /tmp is an emptyDir.
 #
 # Base images are pinned by digest; Renovate bumps them, and the npm
-# dependencies, but not gh, whose checksums it cannot update: bump GH_VERSION
-# and both checksums together from the release's gh_<version>_checksums.txt.
+# dependencies, but not gh or kubectl, whose checksums it cannot update: bump
+# GH_VERSION with both checksums from the release's gh_<version>_checksums.txt,
+# and KUBECTL_VERSION (the cluster's minor) with both from
+# https://dl.k8s.io/release/v<version>/bin/linux/<arch>/kubectl.sha256.
 
-FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS gh
+FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS tools
 
 ARG TARGETARCH
 ARG GH_VERSION=2.106.1
@@ -24,6 +26,15 @@ RUN set -eu; \
     tar -xzf /tmp/gh.tgz -C /tmp; \
     install -m 0755 "/tmp/gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh" /usr/local/bin/gh
 
+ARG KUBECTL_VERSION=1.36.6
+ARG KUBECTL_SHA256_amd64=29818b6729dc9262b692307470d0558d027725e738be5dd47c760261868a2634
+ARG KUBECTL_SHA256_arm64=35507ef408c3d38849e5d3203e18f8e861db822aa664101a9ced0869edd06046
+RUN set -eu; \
+    case "$TARGETARCH" in amd64) sum="$KUBECTL_SHA256_amd64" ;; arm64) sum="$KUBECTL_SHA256_arm64" ;; *) echo "no kubectl for $TARGETARCH"; exit 1 ;; esac; \
+    curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl"; \
+    echo "${sum}  /tmp/kubectl" | sha256sum -c -; \
+    install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
+
 FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 
 # tini as PID 1: Node reaps nothing, so a killed tool process would otherwise
@@ -32,7 +43,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git jq ripgrep tini \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=gh /usr/local/bin/gh /usr/local/bin/gh
+COPY --from=tools /usr/local/bin/gh /usr/local/bin/kubectl /usr/local/bin/
 
 WORKDIR /opt/agent-host
 COPY package.json package-lock.json ./

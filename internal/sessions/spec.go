@@ -64,12 +64,15 @@ func buildSecret(cfg Config, threadID, sessionID int64, pod, token string) *core
 	}
 }
 
-// buildPod is the session pod: agent-host under Pod Security "restricted", with
-// no ServiceAccount token, the workspace PVC as HOME and cwd, and the session
-// token as its only credential. The OAuth token never appears here: the CLI
-// reaches Anthropic through the controller's proxy.
+// buildPod is the session pod: agent-host under Pod Security "restricted", the
+// workspace PVC as HOME and cwd, and the session token as its only credential.
+// The OAuth token and GitHub tokens never appear here: the CLI, gh and git go
+// through the controller's proxies. The ServiceAccount token, which can only
+// read the cluster, is mounted only with KubeView; the kubelet projects it
+// short-lived and rotates it.
 func buildPod(cfg Config, threadID, sessionID int64, name, model string) *corev1.Pod {
 	no, yes := false, true
+	automount := cfg.KubeView
 	id := uid
 	grace := int64(10)
 	tokenEnv := func(env string) corev1.EnvVar {
@@ -86,6 +89,11 @@ func buildPod(cfg Config, threadID, sessionID int64, name, model string) *corev1
 		{Name: "GIT_BOT_NAME", Value: cfg.GitBotName},
 		{Name: "GIT_BOT_EMAIL", Value: cfg.GitBotEmail},
 	}
+	if cfg.GitHubOwner != "" {
+		env = append(env,
+			corev1.EnvVar{Name: "GITHUB_PROXY_URL", Value: cfg.githubURL()},
+			corev1.EnvVar{Name: "GITHUB_OWNER", Value: cfg.GitHubOwner})
+	}
 	if model != "" {
 		env = append(env, corev1.EnvVar{Name: "MODEL", Value: model})
 	}
@@ -96,7 +104,7 @@ func buildPod(cfg Config, threadID, sessionID int64, name, model string) *corev1
 		Spec: corev1.PodSpec{
 			RestartPolicy:                 corev1.RestartPolicyNever,
 			ServiceAccountName:            cfg.ServiceAccount,
-			AutomountServiceAccountToken:  &no,
+			AutomountServiceAccountToken:  &automount,
 			EnableServiceLinks:            &no,
 			TerminationGracePeriodSeconds: &grace,
 			SecurityContext: &corev1.PodSecurityContext{

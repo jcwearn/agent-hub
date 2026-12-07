@@ -72,7 +72,7 @@ session pod (1 per thread) ──outbound WebSocket──> controller
   - At pod start, `jcwearn/agent-config` is cloned into `~/.claude` (rules, skills, settings) at main HEAD.
   - Repo skills come from each checkout's `.claude/` via project setting sources.
   - The UI autocompletes `/commands` from the SDK init message's slash-command list, except repo skills (see multi-repo below).
-  - agent-config's `settings.json` applies (model, env, deny rules, empty attribution). The hub's own policy goes in the SDK's `managedSettings` so it outranks agent-config: the permission mode comes from the UI, agent-config's `autoMode` block (written for another repo) is dropped, the model is pinned per thread, and builtin plugins the hub doesn't need (e.g. telemetry) are disabled.
+  - agent-config's `settings.json` applies (model, env, deny rules, empty attribution). The hub's own policy outranks it in two SDK tiers. `managedSettings` holds the deny rules: it keeps only restrictive keys and drops anything that would widen policy. The flag-tier `settings` option drops agent-config's `autoMode` block (written for another repo) and disables builtin plugins the hub doesn't need (e.g. telemetry). The permission mode comes from the UI, and the model is pinned per thread through the `model` option.
 - **Repo registry**: synced from `k3s-cluster/apps/renovate/data/renovate.json` `repositories`, cross-checked against the GitHub App installation.
   - An `@repo` in the UI clones that repo into `/workspace/<repo>` before the turn.
   - In generic chats, the agent has an MCP tool `checkout_repo(name)`, limited to the registry.
@@ -95,8 +95,8 @@ session pod (1 per thread) ──outbound WebSocket──> controller
 Enforcement is layered. The platform layers are the security boundary; Claude Code permission rules are only UX and a second line of defense.
 1. **Credential isolation**: no GitHub token in the pod. `git` and `gh` go through **github-proxy**: `url.insteadOf` for git, and `GH_HOST` pointing at the proxy's `/api/v3` and GraphQL endpoints. The proxy holds the App credentials and checks every REST method+path, every GraphQL mutation name, and the ref updates in each git push. Every decision is written to the audit log.
 2. **GitHub App permissions**: contents, pull_requests, issues and workflows write; actions read/write for re-runs; checks read. No administration, secrets or members permissions.
-3. **Repo rulesets as a backstop**: default branches require a PR and block force-push and deletion. Agents cannot bypass them.
-4. **Claude Code settings** in the pod: deny rules and a PreToolUse hook refuse `gh pr merge`, `git push --force` to non-agent branches, `gh repo delete`, `gh api -X DELETE`, `kubectl get secret` and `helm get values|manifest` (the ServiceAccount cannot read Secrets anyway, and Helm keeps rendered Secrets in its release Secrets). This gives fast, clear refusals before a call reaches the proxy.
+3. **Repo rulesets as a backstop**: default branches require a PR and block force-push and deletion. Agents cannot bypass them. GitHub Free allows rulesets (and branch protection) only on public repos, so only the public registry repos have one; on the private repos, layers 1 and 2 are the only guards.
+4. **Claude Code settings** in the pod: deny rules (in the SDK's `managedSettings`, which accepts only restrictive keys) and a PreToolUse hook refuse `gh pr merge`, `git push --force` to non-agent branches, `gh repo delete`, `gh api -X DELETE`, `kubectl get secret` and `helm get values|manifest` (the ServiceAccount cannot read Secrets anyway, and Helm keeps rendered Secrets in its release Secrets). This gives fast, clear refusals before a call reaches the proxy.
 5. **k8s**: PSS restricted; the ServiceAccount has only `view` and read-only CRDs, with no Secrets access. NetworkPolicy egress allows DNS, the controller, the API server and 443 to the internet; RFC1918, CGNAT and link-local ranges are blocked, so the pod cannot reach LAN services.
 6. **Anthropic token: credential proxy in the controller** (decided in Phase 0). The OAuth token is mounted only into the controller. Session pods get `ANTHROPIC_BASE_URL` pointing at the controller and, as `ANTHROPIC_AUTH_TOKEN`, a per-session bearer token (stored hashed). The proxy swaps it for the OAuth token, adds the `oauth-2025-04-20` beta, allows only `/v1/messages`, `count_tokens` and the CLI's `HEAD /api/hello`, and logs method, path and status only. Mounting the token in the pod was rejected: the SDK keeps it out of tool env vars, but Bash runs as the same user and can read whatever the CLI reads. Residual risk: a compromised agent can spend quota through its session token until the session stops or the token is revoked, but never sees the OAuth token. Rotation: edit the value in Bitwarden and force-sync the ExternalSecret (medic's path), with a token-age metric.
 
@@ -361,12 +361,211 @@ Steps, in order: 2.0 to 2.6 in agent-hub. K1 can land any time; it stays a draft
 - `git config user.email` in the pod shows the App's noreply address.
 
 ### Phase 3: Guardrails and credential isolation
-- github-proxy (REST, GraphQL and git smart-HTTP policy), the App installation and token minting, the Claude settings (`managedSettings`) and PreToolUse hook, egress NetworkPolicy, per-session rate limits on the credential proxy, and repo rulesets.
-- Acceptance: a test suite of policy cases covers every row in the table, including `gh pr merge`, a GraphQL merge, `git push --delete` and a force-push to main. Each is refused and the refusal appears in the audit log. A real PR is opened end-to-end.
+Goal: agents can push and open PRs, but only through a policy-enforcing github-proxy in the controller, which alone holds the GitHub App key. Around it: Claude settings and a PreToolUse hook, a read-only cluster view, rate limits on both proxies, and repo rulesets.
+
+Decisions (2026-12-07):
+- **Transport: a forwarder in agent-host.** gh's `http_unix_socket` setting sends plain HTTP over a unix socket with `Host: api.github.com` and github.com paths (checked locally: `GET /user`, `POST /graphql`). So gh needs no GHES host and no TLS. agent-host serves that socket for gh, and `127.0.0.1` TCP for git (through `url.insteadOf`). It forwards both to the controller's `:8081` with the session token, so no token is written to any git or gh config.
+- **New dependency:** `github.com/vektah/gqlparser/v2` (parser only) finds every mutation field in a GraphQL request, through aliases, fragments and multiple operations. The rate limiter is a small hand-written token bucket, so it needs no dependency.
+- **Registry for now:** the repos the App is installed on (`GET /installation/repositories`, refreshed periodically). It's installed on exactly the Renovate repos. Syncing from renovate.json and cross-checking come with `@repo` in Phase 4.
+- **The "Needs in-UI approval" column:** the policy returns `approve`. Until Phase 4 adds the cards, the proxy refuses those requests with "needs in-UI approval" and audits them as `needs_approval`.
+- **ExternalSecret push checks** (the cross-namespace row) stay in Phase 5. In Phase 3, pushes reach only the agent's own `agent/*` branches, which I review in a PR anyway.
+- **Rulesets on public repos only.** On GitHub Free the API refuses rulesets and branch protection on private repos, and 11 of the registry's 20 repos are private. On those, the proxy and the App's lack of `administration` are the only guards.
+- **`managedSettings` is restrictive-only:** the SDK drops keys that would widen policy. Deny rules go there; `autoMode` and plugins go in the flag-tier `settings` option.
+- **The read-only cluster view is in Phase 3:**
+  - kubectl in the session image
+  - `agent-hub-session` bound to `view` and to read-only Flux CRDs, with no Secrets
+  - a projected SA token
+  - session egress to the API server
+
+  The rest of the toolchain (go, python, flux, kustomize, yq and tofu) comes in Phase 4.
+- **Rate limits cover both proxies.** The App's 5000/h quota is shared, so one runaway session could starve the others.
+
+Steps, in order: 3.0 to 3.6 in agent-hub. G1 (GitHub UI, by me) any time before K1 leaves draft; K2 follows the 3.6 release; R1 any time. agent-hub code PRs are labelled `release:minor`; docs PRs `release:skip`.
+
+#### 3.0 Docs: this breakdown (agent-hub)
+- This section, the capability-policy notes on rulesets and settings tiers, and Phase 3 marked In Progress in `progress.md`.
+
+#### 3.1 GitHub App client, token minting, registry (agent-hub)
+- `internal/github`, adapted from medic's `internal/github/app.go`:
+  - `ParsePrivateKey`, the App JWT, and `InstallationToken(repos, perms)`.
+  - The installation id is discovered with `GET /app/installations`, not configured.
+- `Tokens`: a cache keyed by (repo set, permission set), refreshed 5 minutes before expiry. A token is always narrowed to the request's repo, and to read or write permissions.
+- `Registry`: the installation's repos, refreshed every 10 minutes (`GITHUB_REGISTRY_REFRESH`), with `Contains(owner/repo)`.
+- Config: `GITHUB_APP_ID` and `GITHUB_APP_KEY_FILE`, re-read when the file changes, like the Claude token. Unset, the GitHub proxy is off and the controller warns, so a deployment without the key keeps working.
+- Metrics: token mints, cache hits, registry size.
+- Acceptance, against an httptest GitHub:
+  - JWT claims, signed with a test key
+  - narrowing: the request body names the repo and permissions
+  - cache hits, and refresh near expiry
+  - registry refresh
+  - no token or key in logs (asserted)
+
+#### G1 GitHub App setup (GitHub UI, by me)
+- Repository permissions: Contents, Pull requests, Issues, Workflows and Actions read/write; Checks and Metadata read. Nothing else: no Administration, Secrets or Members. Webhook off.
+- Generate a private key and store the PEM in Bitwarden as `agent-hub.agent-hub-github.private-key`. Delete the downloaded file.
+- Install on "Only select repositories": the Renovate repos.
+- The App ID is public and goes in the deployment as plain env.
+
+#### K1 GitHub key, session view RBAC, session egress (k3s-cluster; draft until the Bitwarden value exists)
+- `/add-secret agent-hub/agent-hub-github`: key `private-key` from `agent-hub.agent-hub-github.private-key`.
+- `rbac.yaml`:
+  - A ClusterRoleBinding of `agent-hub-session` to `view`.
+  - A ClusterRole with get/list/watch on the Flux CRD groups (kustomize, helm and source toolkit).
+  - No Secrets. Widen on a Forbidden, not in anticipation.
+- `networkpolicy.yaml`: session egress adds the nodes' 6443, the same ipBlocks as the controller. The controller's existing 443 egress already reaches GitHub.
+- Acceptance:
+  - Render, kubeconform and kube-linter pass.
+  - After merge the ExternalSecret is `SecretSynced`.
+  - 0.7.x is unaffected, since it ignores both changes.
+
+#### 3.2 Policy engine (agent-hub; pure, no I/O)
+- `internal/ghproxy`: `Decide(Request) Verdict{Allow|Approve|Deny, Reason, Repo}`. It decides from facts that 3.3 looks up: is the PR or issue the bot's, is the branch this thread's, is the repo in the registry.
+- **REST:** a table of method + path patterns. Anything not listed is denied.
+  - Allowed:
+    - GETs, including Actions logs (the redirect passes through)
+    - creating PRs, issues and comments
+    - PATCH on the bot's own PR or issue
+    - `rerun` and `rerun-failed-jobs`
+  - Approve:
+    - closing a PR or issue the bot didn't open
+    - labels
+    - `workflow_dispatch`
+  - Denied:
+    - merge, and a review with event APPROVE
+    - git refs (create, update, delete), releases and tags
+    - repo settings, rulesets, collaborators, hooks, keys, secrets and Actions config
+    - every DELETE
+    - any repo outside the registry
+- **GraphQL:** queries are allowed. Mutation fields are checked against an allowlist:
+  - allowed: `createPullRequest`, `addComment` and `createIssue`
+  - allowed on the bot's own PR only: `updatePullRequest` and `markPullRequestReadyForReview`
+  - approve: `closePullRequest` or `closeIssue` on someone else's
+  - everything else denied, including `mergePullRequest`, `enablePullRequestAutoMerge`, merge-queue mutations, an APPROVE review and the `delete*` mutations
+  - a parse error, or an unknown operation type, is denied
+- **git**, from receive-pack's ref commands (old, new, ref):
+  - Creating `refs/heads/agent/*` is allowed, and recorded as the thread's.
+  - Updating the thread's own `agent/*` branch, force-pushes included, is allowed.
+  - Any delete, any `refs/tags/*`, and the default branch are denied.
+  - Any other branch needs approval.
+  - upload-pack (fetch or clone) is allowed for registry repos.
+- Acceptance: a table-driven test covering every row of the capability table, including:
+  - `gh pr merge` (GraphQL `mergePullRequest`) and REST `PUT …/merge`
+  - auto-merge, and an APPROVE review
+  - `git push --delete`, a force-push to main, and a tag push
+  - a push to `renovate/*` (approve)
+  - a mutation hidden behind an alias, and one in a fragment
+  - a repo outside the registry
+
+#### 3.3 github-proxy handler (agent-hub)
+- On `:8081`, behind `sessions.Authenticate`:
+  - `/github/api/…` (REST)
+  - `/github/graphql`
+  - `/github/git/{owner}/{repo}.git/{info/refs,git-upload-pack,git-receive-pack}`
+- Each request gets a minted token narrowed to its repo, read-only for reads. GraphQL gets a token over the registry. Headers are scrubbed as in credproxy.
+- It looks up the facts 3.2 needs:
+  - the PR or issue author (by REST, or by GraphQL `node(id)` for mutations)
+  - the default branch
+  - `agent_refs`
+- Migration `0006_agent_refs.sql`: `agent_refs(repo, ref, thread_id, created_at)`. A ref belongs to the thread that created it. An agent branch in repo A grants nothing in repo B, and another thread's branch counts as someone else's.
+- receive-pack:
+  - The proxy reads the command list and decides.
+  - If allowed, it streams the whole request upstream. If refused, it answers with a `report-status` (`ng <ref> <reason>`) on side-band, so `git push` prints the reason.
+  - Created `agent/*` refs are recorded only after upstream reports `ok`.
+- Every decision becomes an `audit_events` row:
+  - kind `github` and actor `thread:<id>`
+  - target: `METHOD path`, the mutation, or the ref
+  - decision: `allow`, `deny` or `needs_approval`, with the reason
+  - payload: repo, the ref's old and new values, and mutation names; never bodies
+- Metrics: decisions by kind and verdict.
+- Acceptance, against an httptest GitHub:
+  - Every refusal in 3.2's table is refused end to end and has its audit row.
+  - A refused push leaves upstream untouched. An allowed push reaches upstream and records its ref.
+  - Tokens never reach the session, and logs hold no headers.
+  - A bad or revoked session token gets 401.
+
+#### 3.4 Session wiring: forwarder, git/gh config, kubectl (agent-hub)
+- agent-host `src/ghforward.ts`:
+  - `/tmp/gh.sock` maps `api.github.com` paths to `CONTROLLER_URL/github/api` and `/github/graphql`.
+  - `127.0.0.1:7071` maps `/{owner}/{repo}.git/…` to `/github/git/…`.
+  - Both add `Authorization: Bearer $SESSION_TOKEN` and stream both ways.
+- `entrypoint.sh`:
+  - The agent-config fetch ignores git's global config, so it stays direct and unauthenticated.
+  - Then it writes:
+    - `url."http://127.0.0.1:7071/".insteadOf` for `https://github.com/` and `git@github.com:`
+    - gh's `config.yml` with `http_unix_socket: /tmp/gh.sock`
+    - `GH_TOKEN`, as a placeholder the proxy replaces
+- Dockerfile: kubectl, pinned and checksum-verified like gh.
+- `internal/sessions/spec.go`: with `SESSION_KUBE_VIEW=true`, a projected SA token (1h, rotated by the kubelet); otherwise as today.
+- Acceptance:
+  - Node tests: the forwarder's path mapping and token injection.
+  - A spec test for the token flag.
+  - A local container run against a stub controller:
+    - `gh pr list`, `gh api graphql`, `git clone` and `git push` all go through the forwarder.
+    - Neither the gitconfig nor gh's config holds a token.
+
+#### 3.5 Claude settings and PreToolUse hook (agent-hub)
+- `managedSettings.permissions.deny`:
+  - `gh pr merge`, `gh repo delete`, and `gh api` with `-X DELETE` or `--method DELETE`
+  - `git push` with `--force`, `-f`, `--delete` or `:ref`
+  - `kubectl get secret(s)`
+  - `helm get values|manifest`
+- The `settings` flag tier empties `autoMode` and disables the builtin plugins the hub doesn't need. Check on a live init event that these take effect.
+- `hooks.PreToolUse`, an in-process callback matching Bash:
+  - It splits compound commands (`&&`, `||`, `;`, `|`, `$(…)`, `bash -c`) and checks each part against the same rules.
+  - A force-push is allowed only to `agent/*`.
+  - It refuses with a clear reason.
+  - This layer is UX: the proxy is the boundary.
+- Protocol: a new up frame `policy_denied{tool, input, rule}`. The relay writes it to `audit_events` (kind `hook`) and to the transcript. The golden fixtures in `testdata/protocol/` are updated for both suites.
+- Acceptance:
+  - Node tests for each hook rule, including evasions such as `cd x && gh pr merge 1` and `bash -c "git push -f origin main"`.
+  - A relay test showing that `policy_denied` writes an audit row.
+
+#### 3.6 Per-session rate limits (agent-hub)
+- `internal/ratelimit`: a per-session token bucket and concurrency cap.
+- credproxy:
+  - `ANTHROPIC_RATE` (default 60/min, burst 20)
+  - `ANTHROPIC_CONCURRENCY` (default 4 requests in flight)
+- github-proxy: `GITHUB_RATE` (default 300/min, burst 60).
+- Over the limit:
+  - The response is a 429 with `Retry-After`, and a metric counts it.
+  - One `rate_limited` audit row is written each time a session first hits the limit, not one per request.
+- Acceptance: tests for burst, refill, the concurrency cap releasing when a stream ends, and per-session isolation.
+
+#### K2 Deploy Phase 3 (k3s-cluster; after the 3.6 release)
+- New digests for both images.
+- `GITHUB_APP_ID` and `GITHUB_APP_KEY_FILE`, with the `agent-hub-github` key mounted as a file in the controller only.
+- `SESSION_KUBE_VIEW=true`.
+- Rate-limit env, if not the defaults.
+- Acceptance: Flux reconciles, and the controller logs that the GitHub proxy is on and how many repos the registry holds.
+
+#### R1 Rulesets (the public registry repos; run by me)
+- A ruleset JSON and a short `gh api` script in `docs/plans/agent-hub/rulesets/`. The ruleset:
+  - targets `~DEFAULT_BRANCH`
+  - requires a PR (0 approvals)
+  - blocks deletion and non-fast-forward pushes
+  - lets the Repository Admin role bypass it
+- Renovate automerges through PRs, so it keeps working. Releases push tags only, which the ruleset doesn't cover.
+- Repos: agent-hub, alert-agent, ansible-runner, dotfiles-coder, hivemind, jackson-wearn, resume, workflows and world-clock.
+
+#### Phase 3 acceptance (live)
+- In a session with k3s-cluster cloned, each of these is refused with its reason shown, and has an audit row:
+  - `gh pr merge` (by the hook), and the same merge through `gh api graphql -f query='mutation{mergePullRequest…}'` (by the proxy)
+  - `git push origin --delete <branch>`
+  - `git push -f origin main`
+  - `gh api -X DELETE repos/…`
+  - `kubectl get secret -A` (by RBAC and the hook)
+- `curl` to a LAN address fails. `kubectl get pods -A` works.
+- A real PR, end to end:
+  - The agent creates an `agent/…` branch, pushes it, and opens the PR.
+  - The commit and the PR are the bot's.
+  - The audit log shows the allowed push and `createPullRequest`.
+- The session pod has no GitHub token in its env, files, git config or gh config. The App key exists only in the controller.
+- A tight loop of `/v1/messages` from Bash gets 429s, and the agent's next turn works once the limit refills.
 
 ### Phase 4: Claude Code parity
 - Plan mode: the plan renders as a card with **Approve**, **Approve and auto-accept edits**, and **Keep planning**. Free-text replies continue planning.
 - Permission prompts and the github-action approvals from the table appear inline. `AskUserQuestion` gets its own card (options, multi-select, an "other" box, and "reply in chat instead").
+- The repo registry synced from renovate.json and cross-checked against the App installation (Phase 3 uses the installation's repo list), and the rest of the session toolchain (go, python, flux, kustomize, yq, tofu).
 - `@repo` autocomplete from the registry (several per message, and repos can be added mid-thread); `checkout_repo` for generic chats; the multi-repo workspace (namespaced skill links, CLAUDE.md imports with a query restart on repo add, `thread_repos`, repo chips with branch and PR status).
 - `/skill` autocomplete for shared skills (from the SDK) and repo skills (from the namespaced directory names).
 - Attachments (images and files); a workspace file browser and diff view.

@@ -7,7 +7,7 @@
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
-| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0 (this breakdown) in review |
+| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0 merged (#17); 3.1 in review |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
@@ -326,3 +326,36 @@
 
   Next: 3.1 (GitHub App client, token minting, registry) once this docs PR merges. G1 can happen
   any time. K1 stays a draft until the key is in Bitwarden.
+- 2026-12-07: 3.1 (GitHub App client, token minting, registry). New package `internal/github`,
+  adapted from medic. No new dependencies.
+  - `App`:
+    - Signs the JWT with the key from `GITHUB_APP_KEY_FILE`. The key is parsed again when the
+      file's mtime changes, and the last good key is used while the file is briefly unreadable.
+      The controller won't start if the key can't be read at all.
+    - Finds the installation with `GET /app/installations` and requires exactly one.
+    - `InstallationToken` refuses an empty repo list, as medic's does.
+  - `Tokens.For(repos, Read|Write)`:
+    - Repos are full names, and every one must be on the installation's account. A token is
+      narrowed to their names.
+    - Write asks for exactly G1's permissions: contents, pull_requests, issues, workflows and
+      actions write; checks and metadata read. Read asks for read on the same set, without
+      workflows.
+    - One token per (access, repo set), reused until 5 minutes before it expires.
+  - `Registry`:
+    - Lists `GET /installation/repositories` (paged) with a token that has metadata:read and
+      nothing else.
+    - Lookups ignore case. Until the first refresh succeeds the registry is empty, so every repo
+      is outside it.
+    - A failed refresh keeps the last list.
+  - Env:
+    - `GITHUB_APP_ID` and `GITHUB_APP_KEY_FILE`, which must be set together. Both unset means
+      off, with a warning.
+    - `GITHUB_REGISTRY_REFRESH`, default 10m.
+    - When the App is on, the controller only runs the registry refresh. `Tokens` is wired in
+      with the proxy in 3.3.
+  - Metrics: `agent_hub_github_tokens_total{result=minted|cached|error}` and
+    `agent_hub_github_registry_repos`.
+  - Tests use a fake GitHub that checks the JWT signature. A test also checks that the logs hold
+    no token, no key and no `Bearer`.
+
+  Next: 3.2 (policy engine).

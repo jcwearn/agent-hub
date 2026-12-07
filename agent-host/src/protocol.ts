@@ -1,0 +1,172 @@
+// The frames agent-host and the controller exchange over the session WebSocket
+// (the controller's side is internal/relay/protocol.go, from Phase 2.5). Every
+// frame is one JSON text message. The fixtures in testdata/protocol/ are
+// decoded by both sides' tests, so a change here that the other side does not
+// mirror fails a test.
+//
+// Frames up that the controller must not miss carry a host-assigned seq,
+// increasing for the pod's lifetime. The host keeps them until the controller
+// acks them, and after a reconnect resends everything past the welcome's
+// `acked`. Token deltas carry no seq: one lost during a reconnect is gone, and
+// the complete message follows anyway.
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+
+/** host → controller, once per connection, before anything else. */
+export interface HelloFrame {
+  type: 'hello'
+  /** The SDK session being resumed, or null on a fresh workspace. */
+  resumeId: string | null
+  sdkVersion: string
+}
+
+/** A complete SDK message, anything but a token delta. */
+export interface SdkFrame {
+  type: 'sdk'
+  seq: number
+  message: SDKMessage
+}
+
+/** A token delta (an SDK stream_event). Live only: never resent. */
+export interface DeltaFrame {
+  type: 'delta'
+  message: SDKMessage
+}
+
+/** Whether the agent is busy: a turn is running, or tasks are in the background. */
+export interface StateFrame {
+  type: 'state'
+  seq: number
+  turn: 'idle' | 'running' | 'requires_action'
+  /** Ids of live background tasks. */
+  tasks: string[]
+}
+
+/** The SDK took a queued user message from the input stream. */
+export interface DeliveredFrame {
+  type: 'delivered'
+  seq: number
+  messageId: number
+}
+
+/** canUseTool is waiting for the user's decision. */
+export interface PermissionRequestFrame {
+  type: 'permission_request'
+  seq: number
+  id: string
+  toolName: string
+  input: Record<string, unknown>
+  title?: string
+  reason?: string
+}
+
+/** The SDK session failed; agent-host exits after sending it. */
+export interface ErrorFrame {
+  type: 'error'
+  seq: number
+  message: string
+}
+
+export type UpFrame =
+  | HelloFrame
+  | SdkFrame
+  | DeltaFrame
+  | StateFrame
+  | DeliveredFrame
+  | PermissionRequestFrame
+  | ErrorFrame
+export type SequencedUpFrame = Extract<UpFrame, { seq: number }>
+
+/** controller → host, in answer to hello: the highest seq it has already stored. */
+export interface WelcomeFrame {
+  type: 'welcome'
+  acked: number
+}
+
+/** Every frame up to seq is stored and need not be resent. */
+export interface AckFrame {
+  type: 'ack'
+  seq: number
+}
+
+/** A user message, by its id in the controller's messages table. */
+export interface UserFrame {
+  type: 'user'
+  messageId: number
+  text: string
+}
+
+export interface InterruptFrame {
+  type: 'interrupt'
+}
+
+export interface StopTaskFrame {
+  type: 'stop_task'
+  taskId: string
+}
+
+/** null returns to the default model. */
+export interface SetModelFrame {
+  type: 'set_model'
+  model: string | null
+}
+
+export interface SetModeFrame {
+  type: 'set_mode'
+  mode: 'default' | 'acceptEdits' | 'plan'
+}
+
+export interface PermissionDecisionFrame {
+  type: 'permission_decision'
+  id: string
+  allow: boolean
+  /** Told to the model on a deny. */
+  message?: string
+}
+
+export type DownFrame =
+  | WelcomeFrame
+  | AckFrame
+  | UserFrame
+  | InterruptFrame
+  | StopTaskFrame
+  | SetModelFrame
+  | SetModeFrame
+  | PermissionDecisionFrame
+
+const modes = new Set(['default', 'acceptEdits', 'plan'])
+
+/** Parses and checks a frame from the controller, or throws. */
+export function parseDown(raw: string): DownFrame {
+  const f: unknown = JSON.parse(raw)
+  if (typeof f !== 'object' || f === null || !('type' in f)) throw new Error('frame has no type')
+  const r = f as Record<string, unknown>
+  const isInt = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0
+  const ok = (() => {
+    switch (r.type) {
+      case 'welcome':
+        return isInt(r.acked)
+      case 'ack':
+        return isInt(r.seq)
+      case 'user':
+        return isInt(r.messageId) && typeof r.text === 'string'
+      case 'interrupt':
+        return true
+      case 'stop_task':
+        return typeof r.taskId === 'string'
+      case 'set_model':
+        return r.model === null || typeof r.model === 'string'
+      case 'set_mode':
+        return modes.has(r.mode as string)
+      case 'permission_decision':
+        return (
+          typeof r.id === 'string' &&
+          typeof r.allow === 'boolean' &&
+          (r.message === undefined || typeof r.message === 'string')
+        )
+      default:
+        return false
+    }
+  })()
+  if (!ok) throw new Error(`malformed ${String(r.type)} frame`)
+  return f as DownFrame
+}

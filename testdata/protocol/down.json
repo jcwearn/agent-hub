@@ -1,0 +1,17 @@
+[
+  { "type": "welcome", "acked": 0 },
+  { "type": "ack", "seq": 7 },
+  { "type": "user", "messageId": 42, "text": "Fix the failing test" },
+  { "type": "interrupt" },
+  { "type": "stop_task", "taskId": "task-1" },
+  { "type": "set_model", "model": "claude-opus-5-5" },
+  { "type": "set_model", "model": null },
+  { "type": "set_mode", "mode": "plan" },
+  {
+    "type": "permission_decision",
+    "id": "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64",
+    "allow": false,
+    "message": "Not that one"
+  },
+  { "type": "permission_decision", "id": "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64", "allow": true }
+]

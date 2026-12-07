@@ -1,0 +1,12 @@
+[
+  { "acked": 0 },
+  { "type": "welcome" },
+  { "type": "ack", "seq": -1 },
+  { "type": "user", "messageId": "42", "text": "hi" },
+  { "type": "user", "messageId": 42 },
+  { "type": "stop_task" },
+  { "type": "set_model", "model": 5 },
+  { "type": "set_mode", "mode": "bypassPermissions" },
+  { "type": "permission_decision", "id": "x", "allow": "yes" },
+  { "type": "shutdown" }
+]

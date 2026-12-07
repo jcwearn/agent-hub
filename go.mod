@@ -7,6 +7,7 @@ require (
 	github.com/fergusstrange/embedded-postgres/v2 v2.0.1
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/prometheus/client_golang v1.25.0
+	github.com/vektah/gqlparser/v2 v2.5.64
 	golang.org/x/sync v0.24.0
 	k8s.io/api v0.37.3
 	k8s.io/apimachinery v0.37.3

@@ -7,7 +7,7 @@
 | 0. Spike: SDK in a restricted pod | Complete | 2026-12-06 | All 13 checks pass or are answered (`spike-findings.md`); token decision: controller-side credential proxy; findings folded into plan.md |
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
-| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0 merged (#17); 3.1 in review |
+| 3. Guardrails and credential isolation | In Progress | 2026-12-07 | Broken into 3.0–3.6, G1, K1, K2 and R1 in plan.md; 3.0–3.1 merged (#17, #18); 3.2 in review |
 | 4. Claude Code parity | Not Started | — | — |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
@@ -359,3 +359,47 @@
     no token, no key and no `Bearer`.
 
   Next: 3.2 (policy engine).
+- 2026-12-07: 3.2 (policy engine). New package `internal/ghproxy`. New dependency:
+  `vektah/gqlparser/v2`, approved in the plan. Only its `parser` and `ast` packages are imported,
+  and they use nothing outside the standard library. `levenshtein` shows up in go.sum because
+  gqlparser's validator uses it, but it isn't compiled in.
+  - `Policy{Bot, Facts}`:
+    - The policy does no I/O. It asks `Facts` for what it needs: a repo's registry status and
+      default branch, an issue or PR author, a GraphQL node's repo and author, and which thread
+      created a ref.
+    - Any lookup error is a deny.
+    - A repo with no known default branch is refused, because without it a push to the default
+      branch couldn't be recognised.
+  - Verdicts are `Allow`, `Approve` (audited as `needs_approval`) and `Deny`. The strictest one
+    wins, and every decision carries a reason and its repos.
+  - REST:
+    - GETs are allowed for registry repos and for paths outside `/repos/`.
+    - Writes must match the rule table, and anything else is denied with a reason for each
+      group: repo settings, refs/tags/releases, deletes, or not on the list.
+    - A segment that decodes to empty, `.`, `..` or something containing a slash is refused, so
+      no path can route differently at GitHub.
+    - Closing someone else's issue or PR needs approval only when the PATCH changes nothing but
+      `state` (and `state_reason`).
+    - Labels always need approval.
+  - GraphQL:
+    - Every operation in the document is checked, not just the one the request names.
+    - Mutation fields are collected through aliases, inline fragments and named fragments.
+      Undefined or cyclic fragments are refused, and `@skip` is ignored.
+    - Each rule reads the resolved `input` argument. A missing variable, or one with only a
+      default value, is refused, because the parser doesn't resolve defaults.
+    - Rules beyond the plan's list, to match REST: `updateIssue`, `convertPullRequestToDraft`,
+      `addPullRequestReviewThread`, and closing the bot's own PR or issue.
+  - git, per ref:
+    - Delete, tags, refs outside `refs/heads/`, the default branch, and invalid ref names are
+      denied.
+    - Creating a branch is allowed only under `agent/`, and the decision sets `Create` so the
+      proxy records the branch.
+    - Pushing, force-pushes included, is allowed to the thread's own `agent/` branch.
+    - Any other existing branch needs approval: another thread's, one made outside the hub, or
+      `renovate/*`.
+    - Recreating a deleted `agent/` branch that belonged to another thread also needs approval.
+  - Tests: about 140 table cases, covering every row of the capability table and the evasions
+    (alias, fragments, a mutation behind an allowed one, a second operation, encoded path
+    tricks). A deliberately broken alias check made those cases fail, so they do test it.
+
+  Next: 3.3 (the github-proxy handler).

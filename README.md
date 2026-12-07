@@ -6,15 +6,19 @@ The plan and its progress are in [`docs/plans/agent-hub/`](docs/plans/agent-hub/
 
 ## Layout
 
-| Path                | What                                                                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `cmd/agent-hub`     | The one binary: `controller` (HTTP server) and `migrate` (schema, run as an init container)                           |
-| `internal/store`    | Postgres access and embedded migrations                                                                               |
-| `internal/server`   | JSON API, auth middleware, SPA serving                                                                                |
-| `web/`              | The SPA (Vite, React, Tailwind, shadcn). `npm run build` writes `web/dist`, which is embedded into the binary         |
-| `agent-host/`       | Runs in each session pod: one Claude Agent SDK session, relayed to the controller. Its own image, `agent-hub-session` |
-| `testdata/protocol` | Example frames of the session WebSocket protocol, decoded by both sides' tests                                        |
-| `spike/`            | Phase 0's throwaway experiment, kept as it ran                                                                        |
+| Path                 | What                                                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `cmd/agent-hub`      | The one binary: `controller` (HTTP server) and `migrate` (schema, run as an init container)                           |
+| `internal/store`     | Postgres access and embedded migrations; `storetest` gives other packages' tests a real database                      |
+| `internal/server`    | JSON API (threads, chat, the SSE event stream), auth middleware, SPA serving                                          |
+| `internal/sessions`  | Session pods: start, stop, cap and eviction, crash detection, workspace GC; session bearer tokens                     |
+| `internal/credproxy` | Forwards session pods' Anthropic API calls with the OAuth token, which only the controller holds                      |
+| `internal/relay`     | The controller's end of the session WebSocket: records the transcript, derives turns, sends controls down             |
+| `internal/broker`    | In-process fan-out of a thread's events to the browsers watching it                                                   |
+| `web/`               | The SPA (Vite, React, Tailwind, shadcn). `npm run build` writes `web/dist`, which is embedded into the binary         |
+| `agent-host/`        | Runs in each session pod: one Claude Agent SDK session, relayed to the controller. Its own image, `agent-hub-session` |
+| `testdata/protocol`  | Example frames of the session WebSocket protocol, decoded by both sides' tests                                        |
+| `spike/`             | Phase 0's throwaway experiment, kept as it ran                                                                        |
 
 ## Developing
 

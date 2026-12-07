@@ -1,0 +1,566 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/jcwearn/agent-hub/internal/broker"
+	"github.com/jcwearn/agent-hub/internal/relay"
+	"github.com/jcwearn/agent-hub/internal/sessions"
+	"github.com/jcwearn/agent-hub/internal/store"
+	"github.com/jcwearn/agent-hub/internal/store/storetest"
+)
+
+func TestMain(m *testing.M) {
+	os.Exit(storetest.Main(m))
+}
+
+// readTimeout is the servers' ReadTimeout in these tests: short, so a test
+// that outlasts it shows the WebSocket and the event stream don't inherit it
+// (net/http clears the read deadline once a handler is running).
+const readTimeout = 300 * time.Millisecond
+
+const hostToken = "host-token"
+
+// fakeSessions starts sessions in the store, with no pods.
+type fakeSessions struct {
+	st   *store.Store
+	busy bool
+	mu   sync.Mutex
+	n    int
+}
+
+func (f *fakeSessions) Ensure(ctx context.Context, threadID int64, _ string) (store.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.busy {
+		return store.Session{}, sessions.ErrBusy
+	}
+	if s, err := f.st.LiveSession(ctx, threadID); err == nil {
+		return s, nil
+	}
+	f.n++
+	return f.st.CreateSession(ctx, threadID, fmt.Sprintf("session-%d-%d", threadID, f.n), sessions.HashToken(hostToken))
+}
+
+func (f *fakeSessions) Stop(ctx context.Context, threadID int64, _ string) error {
+	s, err := f.st.LiveSession(ctx, threadID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.st.EndSession(ctx, s.ID, store.SessionStopped, "stopped")
+	return err
+}
+
+type chatRig struct {
+	st       *store.Store
+	sessions *fakeSessions
+	ui       string
+	hostURL  string
+	thread   store.Thread
+}
+
+func startServer(t *testing.T, h http.Handler) string {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ReadTimeout = readTimeout
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func newChatRig(t *testing.T) *chatRig {
+	t.Helper()
+	st := storetest.Open(t)
+	b := broker.New()
+	fs := &fakeSessions{st: st}
+	rel := relay.New(st, b, func(int64) {})
+	rel.PingEvery = 100 * time.Millisecond
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /session/ws", rel)
+	host := startServer(t, sessions.Authenticate(st, func(int64) {}, mux))
+	chat := &Chat{Store: st, Sessions: fs, Agents: rel, Broker: b, PingEvery: 100 * time.Millisecond}
+	ui := startServer(t, New(st, Options{Chat: chat}, testUI).Handler())
+
+	th, err := st.CreateThread(t.Context(), "chat", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &chatRig{st: st, sessions: fs, ui: ui, hostURL: "ws" + strings.TrimPrefix(host, "http") + "/session/ws", thread: th}
+}
+
+func (r *chatRig) path(suffix string) string {
+	return fmt.Sprintf("%s/api/threads/%d%s", r.ui, r.thread.ID, suffix)
+}
+
+func (r *chatRig) call(t *testing.T, method, suffix, body string) (code int, respBody string) {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(t.Context(), method, r.path(suffix), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var b strings.Builder
+	_, _ = bufio.NewReader(resp.Body).WriteTo(&b)
+	return resp.StatusCode, b.String()
+}
+
+func (r *chatRig) send(t *testing.T, clientID, text string) store.Message {
+	t.Helper()
+	code, body := r.call(t, http.MethodPost, "/messages", fmt.Sprintf(`{"clientId":%q,"text":%q}`, clientID, text))
+	if code != http.StatusAccepted {
+		t.Fatalf("POST messages = %d %s", code, body)
+	}
+	var m store.Message
+	_ = json.Unmarshal([]byte(body), &m)
+	return m
+}
+
+// sse is one event-stream client.
+type sse struct {
+	events chan sseEvent
+}
+
+type sseEvent struct {
+	id    string
+	event string
+	data  string
+}
+
+// kind is the stored event's kind, or the live message's event name.
+func (e sseEvent) kind() string {
+	if e.event != "event" {
+		return e.event
+	}
+	var ev store.Event
+	_ = json.Unmarshal([]byte(e.data), &ev)
+	return ev.Kind
+}
+
+func (e sseEvent) stored() store.Event {
+	var ev store.Event
+	_ = json.Unmarshal([]byte(e.data), &ev)
+	return ev
+}
+
+func (r *chatRig) subscribe(t *testing.T, lastEventID string) *sse {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, r.path("/events"), http.NoBody)
+	if lastEventID != "" {
+		req.Header.Set("Last-Event-ID", lastEventID)
+	}
+	resp, err := http.DefaultClient.Do(req) //nolint:bodyclose // the reader goroutine closes it
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("events = %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	s := &sse{events: make(chan sseEvent, 1000)}
+	go func() {
+		defer func() { _ = resp.Body.Close() }()
+		sc := bufio.NewScanner(resp.Body)
+		sc.Buffer(make([]byte, 1<<20), 1<<20)
+		var e sseEvent
+		for sc.Scan() {
+			line := sc.Text()
+			switch {
+			case line == "":
+				if e.event != "" {
+					s.events <- e
+				}
+				e = sseEvent{}
+			case strings.HasPrefix(line, "id: "):
+				e.id = strings.TrimPrefix(line, "id: ")
+			case strings.HasPrefix(line, "event: "):
+				e.event = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				e.data = strings.TrimPrefix(line, "data: ")
+			}
+		}
+		close(s.events)
+	}()
+	return s
+}
+
+// next returns the next event that is not an agent_state.
+func (s *sse) next(t *testing.T) sseEvent {
+	t.Helper()
+	for {
+		select {
+		case e, ok := <-s.events:
+			if !ok {
+				t.Fatal("event stream closed")
+			}
+			return e
+		case <-time.After(5 * time.Second):
+			t.Fatal("no event within 5s")
+		}
+	}
+}
+
+// expect reads events and checks their kinds, in order.
+func (s *sse) expect(t *testing.T, kinds ...string) []sseEvent {
+	t.Helper()
+	var got []sseEvent
+	for _, k := range kinds {
+		e := s.next(t)
+		if e.kind() != k {
+			t.Fatalf("event %d: kind %q (%s), want %q", len(got)+1, e.kind(), e.data, k)
+		}
+		got = append(got, e)
+	}
+	return got
+}
+
+// host is a fake agent-host.
+type host struct {
+	ws    *websocket.Conn
+	ctx   context.Context
+	seq   int64
+	frame chan map[string]any
+}
+
+func (r *chatRig) connect(t *testing.T, acked int64) *host {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ws, resp, err := websocket.Dial(ctx, r.hostURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + hostToken}},
+	})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.SetReadLimit(1 << 20)
+	h := &host{ws: ws, ctx: ctx, seq: acked, frame: make(chan map[string]any, 100)}
+	h.write(t, map[string]any{"type": "hello", "resumeId": nil, "sdkVersion": "0.3.337"})
+	go func() {
+		for {
+			_, data, err := ws.Read(ctx)
+			if err != nil {
+				close(h.frame)
+				return
+			}
+			var f map[string]any
+			_ = json.Unmarshal(data, &f)
+			h.frame <- f
+		}
+	}()
+	if w := h.read(t); w["type"] != "welcome" || int64(w["acked"].(float64)) != acked {
+		t.Fatalf("welcome = %v, want acked %d", w, acked)
+	}
+	return h
+}
+
+func (h *host) write(t *testing.T, f map[string]any) {
+	t.Helper()
+	raw, _ := json.Marshal(f)
+	if err := h.ws.Write(h.ctx, websocket.MessageText, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *host) read(t *testing.T) map[string]any {
+	t.Helper()
+	select {
+	case f, ok := <-h.frame:
+		if !ok {
+			t.Fatal("connection closed")
+		}
+		return f
+	case <-time.After(5 * time.Second):
+		t.Fatal("no frame within 5s")
+	}
+	return nil
+}
+
+// up sends a sequenced frame and waits for its ack.
+func (h *host) up(t *testing.T, f map[string]any) {
+	t.Helper()
+	h.seq++
+	f["seq"] = h.seq
+	h.write(t, f)
+	if a := h.read(t); a["type"] != "ack" || int64(a["seq"].(float64)) != h.seq {
+		t.Fatalf("after frame %d got %v, want its ack", h.seq, a)
+	}
+}
+
+func (h *host) sdk(t *testing.T, message string) {
+	t.Helper()
+	h.up(t, map[string]any{"type": "sdk", "message": json.RawMessage(message)})
+}
+
+func (h *host) close() { _ = h.ws.Close(websocket.StatusNormalClosure, "") }
+
+func TestChatEndToEnd(t *testing.T) {
+	r := newChatRig(t)
+	ctx := t.Context()
+	live := r.subscribe(t, "")
+
+	msg := r.send(t, "11111111-1111-4111-8111-111111111111", "Fix the failing test")
+	if msg.State != store.MessageQueued {
+		t.Fatalf("message = %+v", msg)
+	}
+	live.expect(t, store.EventUserMessage)
+	if r.sessions.n != 1 {
+		t.Fatalf("Ensure started %d sessions", r.sessions.n)
+	}
+
+	// A host that connects after the message is sent it on hello.
+	h := r.connect(t, 0)
+	if u := h.read(t); u["type"] != "user" || u["text"] != "Fix the failing test" || int64(u["messageId"].(float64)) != msg.ID {
+		t.Fatalf("user frame = %v", u)
+	}
+	sess, _ := r.st.LiveSession(ctx, r.thread.ID)
+	if sess.State != store.SessionIdle {
+		t.Errorf("session after hello = %s, want idle", sess.State)
+	}
+
+	// Outlast the servers' read timeout: neither stream may inherit it.
+	time.Sleep(3 * readTimeout)
+
+	h.up(t, map[string]any{"type": "delivered", "messageId": msg.ID})
+	live.expect(t, store.EventMessageDelivered, store.EventTurnStarted)
+	h.up(t, map[string]any{"type": "state", "turn": "running", "tasks": []string{}})
+	live.expect(t, relay.EventAgentState)
+	if s, _ := r.st.LiveSession(ctx, r.thread.ID); s.State != store.SessionRunning {
+		t.Errorf("session while running = %s", s.State)
+	}
+
+	h.write(t, map[string]any{"type": "delta", "message": map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_delta"}}})
+	if d := live.next(t); d.event != relay.EventDelta || d.id != "" {
+		t.Errorf("delta = %+v, want an unnumbered delta", d)
+	}
+
+	h.sdk(t, `{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}`)
+	h.sdk(t, `{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":10,"output_tokens":5}}`)
+	ended := live.expect(t, relay.EventSDK, relay.EventSDK, store.EventTurnEnded)
+	var turn store.Turn
+	_ = json.Unmarshal(ended[2].stored().Payload, &turn)
+	var usage struct {
+		OutputTokens int `json:"output_tokens"`
+	}
+	_ = json.Unmarshal(turn.Usage, &usage)
+	if turn.Status != store.TurnCompleted || turn.StartedBy != store.StartedByUser || usage.OutputTokens != 5 {
+		t.Errorf("turn = %+v", turn)
+	}
+	h.up(t, map[string]any{"type": "state", "turn": "idle", "tasks": []string{}})
+	live.expect(t, relay.EventAgentState)
+	if s, _ := r.st.LiveSession(ctx, r.thread.ID); s.State != store.SessionIdle {
+		t.Errorf("session after the turn = %s", s.State)
+	}
+
+	// A message to a connected host goes straight down.
+	second := r.send(t, "22222222-2222-4222-8222-222222222222", "And the docs")
+	live.expect(t, store.EventUserMessage)
+	if u := h.read(t); u["type"] != "user" || int64(u["messageId"].(float64)) != second.ID {
+		t.Fatalf("user frame = %v", u)
+	}
+	// A retried POST changes nothing.
+	if again := r.send(t, "22222222-2222-4222-8222-222222222222", "And the docs"); again.ID != second.ID {
+		t.Errorf("retry made message %d", again.ID)
+	}
+
+	// Reconnect: the welcome names the last frame applied, and a frame
+	// resent past it is acked but not stored again.
+	h.close()
+	before, _ := r.st.EventsAfter(ctx, r.thread.ID, 0, 1000)
+	h = r.connect(t, h.seq)
+	if u := h.read(t); u["type"] != "user" || int64(u["messageId"].(float64)) != second.ID {
+		t.Fatalf("queued message not resent on reconnect: %v", u)
+	}
+	h.seq--
+	h.sdk(t, `{"type":"result","subtype":"success"}`)
+	if after, _ := r.st.EventsAfter(ctx, r.thread.ID, 0, 1000); len(after) != len(before) {
+		t.Errorf("a resent frame was stored again: %d events, then %d", len(before), len(after))
+	}
+
+	// Every stored event reached the live stream once, in order; a client
+	// resuming from the middle gets exactly the rest, in the same order.
+	all, _ := r.st.EventsAfter(ctx, r.thread.ID, 0, 1000)
+	for i, e := range all {
+		if e.Seq != int64(i+1) {
+			t.Fatalf("event %d has seq %d", i, e.Seq)
+		}
+	}
+	resumed := r.subscribe(t, "3")
+	for _, want := range all[3:] {
+		e := resumed.next(t)
+		if e.id != strconv.FormatInt(want.Seq, 10) || e.kind() != want.Kind {
+			t.Fatalf("replay got %s %s, want %d %s", e.id, e.kind(), want.Seq, want.Kind)
+		}
+	}
+	full := r.subscribe(t, "")
+	for _, want := range all {
+		if e := full.next(t); e.id != strconv.FormatInt(want.Seq, 10) {
+			t.Fatalf("full replay got %s, want %d", e.id, want.Seq)
+		}
+	}
+}
+
+func TestAgentStartedTurnAndControls(t *testing.T) {
+	r := newChatRig(t)
+	ctx := t.Context()
+	if _, err := r.sessions.Ensure(ctx, r.thread.ID, "me"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before the host connects, controls have nowhere to go.
+	if code, _ := r.call(t, http.MethodPost, "/interrupt", ""); code != http.StatusConflict {
+		t.Errorf("interrupt with no host = %d, want 409", code)
+	}
+
+	h := r.connect(t, 0)
+	live := r.subscribe(t, "")
+
+	// The agent wakes itself: no message was delivered for this turn.
+	h.up(t, map[string]any{"type": "state", "turn": "running", "tasks": []string{"task-1"}})
+	live.expect(t, store.EventTurnStarted, relay.EventAgentState)
+	tr, _ := r.st.RunningTurn(ctx, r.thread.ID)
+	if tr.StartedBy != store.StartedByAgent {
+		t.Errorf("turn started by %s, want agent", tr.StartedBy)
+	}
+
+	if code, body := r.call(t, http.MethodPost, "/tasks/task-1/stop", ""); code != http.StatusNoContent {
+		t.Fatalf("stop task = %d %s", code, body)
+	}
+	if f := h.read(t); f["type"] != "stop_task" || f["taskId"] != "task-1" {
+		t.Errorf("frame = %v", f)
+	}
+	if code, _ := r.call(t, http.MethodPost, "/interrupt", ""); code != http.StatusNoContent {
+		t.Fatalf("interrupt = %d", code)
+	}
+	if f := h.read(t); f["type"] != "interrupt" {
+		t.Errorf("frame = %v", f)
+	}
+	h.sdk(t, `{"type":"result","subtype":"error_during_execution","is_error":true}`)
+	ended := live.expect(t, relay.EventSDK, store.EventTurnEnded)
+	var turn store.Turn
+	_ = json.Unmarshal(ended[1].stored().Payload, &turn)
+	if turn.Status != store.TurnInterrupted {
+		t.Errorf("interrupted turn = %+v", turn)
+	}
+
+	// Permission requests and decisions are both in the transcript.
+	h.up(t, map[string]any{"type": "permission_request", "id": "req-1", "toolName": "Bash", "input": map[string]any{"command": "make deploy"}})
+	live.expect(t, relay.EventPermissionRequest)
+	if code, body := r.call(t, http.MethodPost, "/permissions/req-1", `{"allow":false,"message":"Not that"}`); code != http.StatusNoContent {
+		t.Fatalf("decide = %d %s", code, body)
+	}
+	if f := h.read(t); f["type"] != "permission_decision" || f["id"] != "req-1" || f["allow"] != false || f["message"] != "Not that" {
+		t.Errorf("frame = %v", f)
+	}
+	var decision struct {
+		ID, By string
+		Allow  bool
+	}
+	_ = json.Unmarshal(live.expect(t, relay.EventPermissionDecision)[0].stored().Payload, &decision)
+	if decision.ID != "req-1" || decision.By != "local" || decision.Allow {
+		t.Errorf("decision = %+v", decision)
+	}
+
+	// The model: stored on the thread and sent to the session.
+	if code, body := r.call(t, http.MethodPatch, "/model", `{"model":"claude-opus-5-5"}`); code != http.StatusOK || !strings.Contains(body, "claude-opus-5-5") {
+		t.Fatalf("set model = %d %s", code, body)
+	}
+	if f := h.read(t); f["type"] != "set_model" || f["model"] != "claude-opus-5-5" {
+		t.Errorf("frame = %v", f)
+	}
+	if code, _ := r.call(t, http.MethodPatch, "/model", `{"model":null}`); code != http.StatusOK {
+		t.Fatal("reset model failed")
+	}
+	if f := h.read(t); f["type"] != "set_model" || f["model"] != nil {
+		t.Errorf("frame = %v", f)
+	}
+
+	// An error frame is recorded.
+	h.up(t, map[string]any{"type": "error", "message": "the SDK session ended"})
+	live.expect(t, relay.EventAgentError)
+
+	if code, _ := r.call(t, http.MethodPost, "/session/stop", ""); code != http.StatusNoContent {
+		t.Errorf("stop session = %d", code)
+	}
+	if _, err := r.st.LiveSession(ctx, r.thread.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("session still live after stop: %v", err)
+	}
+}
+
+func TestBusyFailsTheMessage(t *testing.T) {
+	r := newChatRig(t)
+	r.sessions.busy = true
+	live := r.subscribe(t, "")
+	code, body := r.call(t, http.MethodPost, "/messages", `{"clientId":"33333333-3333-4333-8333-333333333333","text":"hi"}`)
+	if code != http.StatusServiceUnavailable || !strings.Contains(body, "busy") {
+		t.Fatalf("POST while busy = %d %s", code, body)
+	}
+	failed := live.expect(t, store.EventUserMessage, store.EventMessageFailed)[1].stored()
+	if !strings.Contains(string(failed.Payload), "busy") {
+		t.Errorf("failed event = %s", failed.Payload)
+	}
+}
+
+func TestChatRequestChecks(t *testing.T) {
+	r := newChatRig(t)
+	for _, c := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{http.MethodPost, "/messages", `{"clientId":"not-a-uuid","text":"hi"}`, http.StatusUnprocessableEntity},
+		{http.MethodPost, "/messages", `{"clientId":"44444444-4444-4444-8444-444444444444","text":"  "}`, http.StatusUnprocessableEntity},
+		{http.MethodPatch, "/model", `{"model":"has space"}`, http.StatusUnprocessableEntity},
+		{http.MethodGet, "/events?after=x", "", http.StatusBadRequest},
+	} {
+		if code, body := r.call(t, c.method, c.path, c.body); code != c.want {
+			t.Errorf("%s %s = %d %s, want %d", c.method, c.path, code, body, c.want)
+		}
+	}
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("%s/api/threads/999/interrupt", r.ui), http.NoBody)
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Errorf("missing thread: %v %v", resp, err)
+	} else {
+		_ = resp.Body.Close()
+	}
+
+	// Cross-origin writes are refused, like the rest of the API.
+	req, _ = http.NewRequestWithContext(t.Context(), http.MethodPost, r.path("/interrupt"), http.NoBody)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("cross-site interrupt = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestChatOffWithoutSessions(t *testing.T) {
+	h := New(&fakeStore{threads: []store.Thread{{ID: 1}}}, Options{}, testUI).Handler()
+	if rec := do(t, h, http.MethodPost, "/api/threads/1/messages", `{"clientId":"x","text":"hi"}`, nil); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("chat with sessions off = %d, want 503", rec.Code)
+	}
+}

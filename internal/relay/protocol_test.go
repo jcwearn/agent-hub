@@ -1,0 +1,101 @@
+package relay
+
+import (
+	"encoding/json"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func fixtures(t *testing.T, name string) []json.RawMessage {
+	t.Helper()
+	raw, err := os.ReadFile("../../testdata/protocol/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frames []json.RawMessage
+	if err := json.Unmarshal(raw, &frames); err != nil {
+		t.Fatal(err)
+	}
+	return frames
+}
+
+// Every frame agent-host may send parses.
+func TestUpFixturesParse(t *testing.T) {
+	for _, raw := range fixtures(t, "up.json") {
+		f, err := parseUp(raw)
+		if err != nil {
+			t.Errorf("%s: %v", raw, err)
+		}
+		if f.Type == "error" && f.errorText() != "the SDK session ended" {
+			t.Errorf("error text = %q", f.errorText())
+		}
+	}
+	for _, raw := range []string{
+		`{"type":"sdk","message":{}}`,
+		`{"type":"sdk","seq":1,"message":"text"}`,
+		`{"type":"state","seq":1,"turn":"busy","tasks":[]}`,
+		`{"type":"state","seq":1,"turn":"idle"}`,
+		`{"type":"delivered","seq":1}`,
+		`{"type":"permission_request","seq":1,"id":"x","toolName":"Bash","input":"rm"}`,
+		`{"type":"error","seq":1,"message":{}}`,
+		`{"type":"hello"}`,
+		`{"type":"goodbye"}`,
+	} {
+		if _, err := parseUp([]byte(raw)); err == nil {
+			t.Errorf("%s parsed", raw)
+		}
+	}
+}
+
+// The frames the controller sends are exactly those agent-host's parser is
+// tested against.
+func TestDownFramesMatchFixtures(t *testing.T) {
+	model := "claude-opus-5-5"
+	ours := []any{
+		welcomeFrame{Type: "welcome", Acked: 0},
+		ackFrame{Type: "ack", Seq: 7},
+		userFrame{Type: "user", MessageID: 42, Text: "Fix the failing test"},
+		interruptFrame{Type: "interrupt"},
+		stopTaskFrame{Type: "stop_task", TaskID: "task-1"},
+		setModelFrame{Type: "set_model", Model: &model},
+		setModelFrame{Type: "set_model"},
+		permissionDecisionFrame{Type: "permission_decision", ID: "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64", Message: "Not that one"},
+		permissionDecisionFrame{Type: "permission_decision", ID: "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64", Allow: true},
+	}
+	var want []map[string]any
+	for _, raw := range fixtures(t, "down.json") {
+		var f map[string]any
+		_ = json.Unmarshal(raw, &f)
+		if f["type"] != "set_mode" { // not sent until the mode picker (Phase 4)
+			want = append(want, f)
+		}
+	}
+	if len(ours) != len(want) {
+		t.Fatalf("%d frames, %d fixtures", len(ours), len(want))
+	}
+	for i, f := range ours {
+		raw, _ := json.Marshal(f)
+		var got map[string]any
+		_ = json.Unmarshal(raw, &got)
+		if !reflect.DeepEqual(got, want[i]) {
+			t.Errorf("frame %d = %s, fixture %v", i, raw, want[i])
+		}
+	}
+}
+
+func TestCapPayload(t *testing.T) {
+	small := json.RawMessage(`{"type":"user"}`)
+	if got := capPayload(small); string(got) != string(small) {
+		t.Errorf("small payload changed: %s", got)
+	}
+	big := json.RawMessage(`{"type":"user","uuid":"u1","message":"` + strings.Repeat("x", maxPayload) + `"}`)
+	var marker map[string]any
+	if err := json.Unmarshal(capPayload(big), &marker); err != nil {
+		t.Fatal(err)
+	}
+	if marker["type"] != "user" || marker["uuid"] != "u1" || marker["truncated"] != true || int(marker["bytes"].(float64)) != len(big) {
+		t.Errorf("marker = %v", marker)
+	}
+}

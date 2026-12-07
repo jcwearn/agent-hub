@@ -1,0 +1,353 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jcwearn/agent-hub/internal/broker"
+	"github.com/jcwearn/agent-hub/internal/relay"
+	"github.com/jcwearn/agent-hub/internal/sessions"
+	"github.com/jcwearn/agent-hub/internal/store"
+)
+
+// ChatStore is what the chat API needs from the database.
+type ChatStore interface {
+	Thread(ctx context.Context, id int64) (store.Thread, error)
+	CreateMessage(ctx context.Context, threadID int64, clientID, text, createdBy string) (store.Message, *store.Event, error)
+	MarkMessageFailed(ctx context.Context, threadID, id int64, reason string) (*store.Event, error)
+	SetThreadModel(ctx context.Context, id int64, model string) (store.Thread, error)
+	EventsAfter(ctx context.Context, threadID, after int64, limit int) ([]store.Event, error)
+}
+
+// Sessions starts and stops session pods.
+type Sessions interface {
+	Ensure(ctx context.Context, threadID int64, actor string) (store.Session, error)
+	Stop(ctx context.Context, threadID int64, actor string) error
+}
+
+// Agents reaches the agent-host of a thread's live session.
+type Agents interface {
+	SendUser(ctx context.Context, threadID int64, m store.Message) error
+	Interrupt(ctx context.Context, threadID int64) error
+	StopTask(ctx context.Context, threadID int64, taskID string) error
+	SetModel(ctx context.Context, threadID int64, model string) error
+	Decide(ctx context.Context, threadID int64, id string, allow bool, message, by string) error
+}
+
+// Chat is what the chat API is built on.
+type Chat struct {
+	Store    ChatStore
+	Sessions Sessions
+	Agents   Agents
+	Broker   *broker.Broker
+	// PingEvery is how often an idle event stream gets a comment line, to
+	// keep proxies from closing it. Zero means 20 seconds.
+	PingEvery time.Duration
+}
+
+const (
+	// maxMessageBody fits a message at its longest, in any script.
+	maxMessageBody = 4*store.MaxMessageLen + maxBody
+	// replayPage is how many events one query replays.
+	replayPage = 500
+)
+
+func (s *Server) chatRoutes(mux *http.ServeMux) {
+	routes := map[string]http.HandlerFunc{
+		"POST /api/threads/{id}/messages":                s.postMessage,
+		"POST /api/threads/{id}/interrupt":               s.interrupt,
+		"POST /api/threads/{id}/tasks/{taskId}/stop":     s.stopTask,
+		"PATCH /api/threads/{id}/model":                  s.setModel,
+		"POST /api/threads/{id}/permissions/{requestId}": s.decide,
+		"POST /api/threads/{id}/session/stop":            s.stopSession,
+		"GET /api/threads/{id}/events":                   s.events,
+	}
+	for pattern, h := range routes {
+		mux.HandleFunc(pattern, s.withChat(h))
+	}
+}
+
+// withChat answers 503 when sessions are off, and 404 for a missing thread.
+func (s *Server) withChat(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.opts.Chat == nil {
+			writeError(w, http.StatusServiceUnavailable, "sessions are not configured on this controller")
+			return
+		}
+		id, ok := threadID(w, r)
+		if !ok {
+			return
+		}
+		if _, err := s.opts.Chat.Store.Thread(r.Context(), id); err != nil {
+			writeStoreError(w, r, err)
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (s *Server) chatID(r *http.Request) int64 {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return id
+}
+
+// writeAgentError maps an error from Agents: the host may not be connected.
+func writeAgentError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, relay.ErrNotConnected) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	slog.Error("agent", "method", r.Method, "path", r.URL.Path, "err", err)
+	writeError(w, http.StatusBadGateway, "could not reach the agent")
+}
+
+type messageBody struct {
+	ClientID string `json:"clientId"`
+	Text     string `json:"text"`
+}
+
+// postMessage queues a message and makes sure a session is up to take it.
+// It answers 202 with the message, still queued: the transcript reports its
+// delivery. A retry with the same clientId changes nothing.
+func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
+	chat, id, user := s.opts.Chat, s.chatID(r), userFrom(r.Context())
+	var body messageBody
+	if !decodeLimit(w, r, &body, maxMessageBody) {
+		return
+	}
+	msg, ev, err := chat.Store.CreateMessage(r.Context(), id, body.ClientID, body.Text, user)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	if ev != nil {
+		chat.Broker.PublishEvent(*ev)
+	}
+	if msg.State != store.MessageQueued {
+		writeJSON(w, http.StatusAccepted, msg)
+		return
+	}
+
+	if _, err := chat.Sessions.Ensure(r.Context(), id, user); err != nil {
+		status, reason := http.StatusInternalServerError, "the session could not start"
+		if errors.Is(err, sessions.ErrBusy) {
+			status, reason = http.StatusServiceUnavailable, "every session is busy; try again when one finishes"
+		} else {
+			slog.Error("start session", "thread", id, "err", err)
+		}
+		if fev, ferr := chat.Store.MarkMessageFailed(r.Context(), id, msg.ID, reason); ferr == nil && fev != nil {
+			chat.Broker.PublishEvent(*fev)
+		}
+		writeError(w, status, reason)
+		return
+	}
+	// A host not yet connected is sent every queued message when it says
+	// hello.
+	if err := chat.Agents.SendUser(r.Context(), id, msg); err != nil && !errors.Is(err, relay.ErrNotConnected) {
+		slog.Warn("send message", "thread", id, "message", msg.ID, "err", err)
+	}
+	writeJSON(w, http.StatusAccepted, msg)
+}
+
+func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
+	if err := s.opts.Chat.Agents.Interrupt(r.Context(), s.chatID(r)); err != nil {
+		writeAgentError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) stopTask(w http.ResponseWriter, r *http.Request) {
+	if err := s.opts.Chat.Agents.StopTask(r.Context(), s.chatID(r), r.PathValue("taskId")); err != nil {
+		writeAgentError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type modelBody struct {
+	// Model is empty or null for agent-config's default.
+	Model *string `json:"model"`
+}
+
+// setModel pins the thread's model, and switches a running session to it.
+func (s *Server) setModel(w http.ResponseWriter, r *http.Request) {
+	chat, id := s.opts.Chat, s.chatID(r)
+	var body modelBody
+	if !decode(w, r, &body) {
+		return
+	}
+	model := ""
+	if body.Model != nil {
+		model = *body.Model
+	}
+	t, err := chat.Store.SetThreadModel(r.Context(), id, model)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	if err := chat.Agents.SetModel(r.Context(), id, t.Model); err != nil && !errors.Is(err, relay.ErrNotConnected) {
+		slog.Warn("set model", "thread", id, "err", err)
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+type decisionBody struct {
+	Allow bool `json:"allow"`
+	// Message is told to the model when the request is denied.
+	Message string `json:"message"`
+}
+
+func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
+	var body decisionBody
+	if !decode(w, r, &body) {
+		return
+	}
+	err := s.opts.Chat.Agents.Decide(r.Context(), s.chatID(r), r.PathValue("requestId"), body.Allow,
+		strings.TrimSpace(body.Message), userFrom(r.Context()))
+	if err != nil {
+		writeAgentError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
+	if err := s.opts.Chat.Sessions.Stop(r.Context(), s.chatID(r), userFrom(r.Context())); err != nil {
+		slog.Error("stop session", "thread", s.chatID(r), "err", err)
+		writeError(w, http.StatusInternalServerError, "could not stop the session")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// events streams the thread's transcript as Server-Sent Events: everything
+// after Last-Event-ID (or ?after=) from the database, then live. Stored
+// events carry their seq as the SSE id; token deltas carry none. Live events
+// that arrive out of order or after a gap are filled in from the database,
+// so the client sees every seq once, in order.
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	chat, id := s.opts.Chat, s.chatID(r)
+	after := r.Header.Get("Last-Event-ID")
+	if after == "" {
+		after = r.URL.Query().Get("after")
+	}
+	last, err := strconv.ParseInt(after, 10, 64)
+	if after == "" {
+		last, err = 0, nil
+	}
+	if err != nil || last < 0 {
+		writeError(w, http.StatusBadRequest, "Last-Event-ID must be an event seq")
+		return
+	}
+
+	sub := chat.Broker.Subscribe(id)
+	defer chat.Broker.Unsubscribe(sub)
+
+	rc := http.NewResponseController(w)
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	ctx := r.Context()
+	// catchUp sends stored events after last, up to through (0 for all).
+	catchUp := func(through int64) error {
+		for {
+			events, err := chat.Store.EventsAfter(ctx, id, last, replayPage)
+			if err != nil {
+				return err
+			}
+			for _, e := range events {
+				if through > 0 && e.Seq > through {
+					return nil
+				}
+				if err := writeEvent(w, broker.FromEvent(e)); err != nil {
+					return err
+				}
+				last = e.Seq
+			}
+			if len(events) < replayPage {
+				return nil
+			}
+		}
+	}
+	if err := catchUp(0); err != nil {
+		logStreamEnd(ctx, id, err)
+		return
+	}
+	if err := rc.Flush(); err != nil {
+		return
+	}
+
+	every := chat.PingEvery
+	if every == 0 {
+		every = 20 * time.Second
+	}
+	ping := time.NewTicker(every)
+	defer ping.Stop()
+	for {
+		var err error
+		select {
+		case <-ctx.Done():
+			return
+		case <-ping.C:
+			_, err = fmt.Fprint(w, ": ping\n\n")
+		case m, ok := <-sub.C:
+			switch {
+			case !ok:
+				// Dropped for falling behind: the client reconnects with
+				// Last-Event-ID and catches up.
+				return
+			case m.Seq == 0:
+				err = writeEvent(w, m)
+			case m.Seq == last+1:
+				err = writeEvent(w, m)
+				last = m.Seq
+			case m.Seq > last+1:
+				err = catchUp(m.Seq)
+			}
+		}
+		if err == nil {
+			err = rc.Flush()
+		}
+		if err != nil {
+			logStreamEnd(ctx, id, err)
+			return
+		}
+	}
+}
+
+func writeEvent(w http.ResponseWriter, m broker.Message) error {
+	var err error
+	if m.Seq > 0 {
+		_, err = fmt.Fprintf(w, "id: %d\nevent: event\ndata: %s\n\n", m.Seq, compact(m.Data))
+	} else {
+		_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", m.Kind, compact(m.Data))
+	}
+	return err
+}
+
+// compact puts JSON on one line, as an SSE data field needs.
+func compact(raw json.RawMessage) []byte {
+	var b bytes.Buffer
+	if err := json.Compact(&b, raw); err != nil {
+		return []byte("null")
+	}
+	return b.Bytes()
+}
+
+func logStreamEnd(ctx context.Context, threadID int64, err error) {
+	if ctx.Err() == nil {
+		slog.Warn("event stream ended", "thread", threadID, "err", err)
+	}
+}

@@ -72,18 +72,18 @@ func TestSettleMessages(t *testing.T) {
 		t.Fatalf("QueuedMessages = %+v, %v", queued, err)
 	}
 
-	ev, err := s.MarkMessageDelivered(ctx, first.ID)
+	ev, err := s.MarkMessageDelivered(ctx, th.ID, first.ID)
 	if err != nil || ev == nil || ev.Kind != EventMessageDelivered || ev.Seq != 3 {
 		t.Fatalf("MarkMessageDelivered = %+v, %v", ev, err)
 	}
-	if ev, err := s.MarkMessageDelivered(ctx, first.ID); err != nil || ev != nil {
+	if ev, err := s.MarkMessageDelivered(ctx, th.ID, first.ID); err != nil || ev != nil {
 		t.Errorf("deliver twice = %+v, %v; want no event", ev, err)
 	}
-	if ev, err := s.MarkMessageFailed(ctx, first.ID, "x"); err != nil || ev != nil {
+	if ev, err := s.MarkMessageFailed(ctx, th.ID, first.ID, "x"); err != nil || ev != nil {
 		t.Errorf("fail a delivered message = %+v, %v; want no event", ev, err)
 	}
 
-	ev, err = s.MarkMessageFailed(ctx, second.ID, "session could not start")
+	ev, err = s.MarkMessageFailed(ctx, th.ID, second.ID, "session could not start")
 	if err != nil || ev == nil || ev.Kind != EventMessageFailed {
 		t.Fatalf("MarkMessageFailed = %+v, %v", ev, err)
 	}
@@ -93,7 +93,12 @@ func TestSettleMessages(t *testing.T) {
 	if queued, _ := s.QueuedMessages(ctx, th.ID); len(queued) != 0 {
 		t.Errorf("still queued: %+v", queued)
 	}
-	if _, err := s.MarkMessageDelivered(ctx, 999999); !errors.Is(err, ErrNotFound) {
+	if _, err := s.MarkMessageDelivered(ctx, th.ID, 999999); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deliver missing: err = %v, want ErrNotFound", err)
+	}
+	other := newThread(t, s)
+	third, _, _ := s.CreateMessage(ctx, th.ID, "3b8f0c2d-6e4a-4f7b-9c1d-0e2f3a4b5c6d", "third", "me@example.com")
+	if _, err := s.MarkMessageDelivered(ctx, other.ID, third.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("deliver another thread's message: err = %v, want ErrNotFound", err)
 	}
 }

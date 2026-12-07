@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -41,6 +42,8 @@ type Session struct {
 	LastActive    time.Time  `json:"lastActive"`
 	StoppedAt     *time.Time `json:"stoppedAt,omitempty"`
 	StoppedReason string     `json:"stoppedReason,omitempty"`
+	// HostAcked is the last agent-host frame seq applied (see AckHostFrame).
+	HostAcked int64 `json:"-"`
 }
 
 // Live reports whether the session still has a pod and a valid token.
@@ -48,11 +51,11 @@ func (s Session) Live() bool {
 	return s.State != SessionStopped && s.State != SessionCrashed
 }
 
-const sessionColumns = `id, thread_id, pod, state, started_at, last_active, stopped_at, coalesce(stopped_reason, '')`
+const sessionColumns = `id, thread_id, pod, state, started_at, last_active, stopped_at, coalesce(stopped_reason, ''), host_acked`
 
 func scanSession(row pgx.Row) (Session, error) {
 	var s Session
-	err := row.Scan(&s.ID, &s.ThreadID, &s.Pod, &s.State, &s.StartedAt, &s.LastActive, &s.StoppedAt, &s.StoppedReason)
+	err := row.Scan(&s.ID, &s.ThreadID, &s.Pod, &s.State, &s.StartedAt, &s.LastActive, &s.StoppedAt, &s.StoppedReason, &s.HostAcked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, ErrNotFound
 	}
@@ -158,4 +161,43 @@ func (s *Store) updateLiveSession(ctx context.Context, id int64, set string, arg
 		return Session{}, ErrSessionEnded
 	}
 	return sess, err
+}
+
+// AckHostFrame records that agent-host frame seq of a live session has been
+// applied. It reports false, changing nothing, if seq was applied already or
+// the session has ended.
+func (s *Store) AckHostFrame(ctx context.Context, sessionID, seq int64) (bool, error) {
+	return ackHostFrame(ctx, s.pool, sessionID, seq)
+}
+
+func ackHostFrame(ctx context.Context, q querier, sessionID, seq int64) (bool, error) {
+	err := q.QueryRow(ctx, `UPDATE sessions SET host_acked = $2
+		WHERE id = $1 AND host_acked < $2 AND state IN `+liveStates+` RETURNING 1`, sessionID, seq).Scan(new(int))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// AppendHostEvent records an event that agent-host frame seq of a live session
+// carries, and acks the frame, in one transaction: a frame resent after a
+// reconnect or a controller restart is recorded once. It returns nil, with no
+// error, if the frame was applied already or the session has ended.
+func (s *Store) AppendHostEvent(ctx context.Context, sessionID, seq int64, turnID *int64, kind string, payload json.RawMessage) (*Event, error) {
+	var ev *Event
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var threadID int64
+		err := tx.QueryRow(ctx, `UPDATE sessions SET host_acked = $2
+			WHERE id = $1 AND host_acked < $2 AND state IN `+liveStates+` RETURNING thread_id`, sessionID, seq).Scan(&threadID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		e, err := appendEvent(ctx, tx, threadID, turnID, kind, payload)
+		ev = &e
+		return err
+	})
+	return ev, err
 }

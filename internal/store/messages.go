@@ -102,31 +102,30 @@ func (s *Store) CreateMessage(ctx context.Context, threadID int64, clientID, tex
 	return msg, ev, nil
 }
 
-// MarkMessageDelivered records that agent-host handed a queued message to the
-// SDK. A message that is no longer queued is left alone and returns a nil
-// event.
-func (s *Store) MarkMessageDelivered(ctx context.Context, id int64) (*Event, error) {
-	return s.settleMessage(ctx, id, `state = 'delivered', delivered_at = now()`, EventMessageDelivered,
+// MarkMessageDelivered records that agent-host handed a queued message of the
+// thread to the SDK. A message that is no longer queued is left alone and
+// returns a nil event; one of another thread is ErrNotFound.
+func (s *Store) MarkMessageDelivered(ctx context.Context, threadID, id int64) (*Event, error) {
+	return s.settleMessage(ctx, threadID, id, `state = 'delivered', delivered_at = now()`, EventMessageDelivered,
 		map[string]any{"id": id})
 }
 
 // MarkMessageFailed records that a queued message will never be delivered,
 // for example because its session could not start.
-func (s *Store) MarkMessageFailed(ctx context.Context, id int64, reason string) (*Event, error) {
-	return s.settleMessage(ctx, id, `state = 'failed'`, EventMessageFailed,
+func (s *Store) MarkMessageFailed(ctx context.Context, threadID, id int64, reason string) (*Event, error) {
+	return s.settleMessage(ctx, threadID, id, `state = 'failed'`, EventMessageFailed,
 		map[string]any{"id": id, "reason": reason})
 }
 
 // settleMessage moves a queued message out of the queue and appends kind to
 // its thread's transcript, in one transaction.
-func (s *Store) settleMessage(ctx context.Context, id int64, set, kind string, payload any) (*Event, error) {
+func (s *Store) settleMessage(ctx context.Context, threadID, id int64, set, kind string, payload any) (*Event, error) {
 	var ev *Event
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var threadID int64
-		err := tx.QueryRow(ctx,
-			`UPDATE messages SET `+set+` WHERE id = $1 AND state = 'queued' RETURNING thread_id`, id).Scan(&threadID)
+		err := tx.QueryRow(ctx, `UPDATE messages SET `+set+`
+			WHERE id = $1 AND thread_id = $2 AND state = 'queued' RETURNING thread_id`, id, threadID).Scan(&threadID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			if err := tx.QueryRow(ctx, `SELECT 1 FROM messages WHERE id = $1`, id).Scan(new(int)); errors.Is(err, pgx.ErrNoRows) {
+			if err := tx.QueryRow(ctx, `SELECT 1 FROM messages WHERE id = $1 AND thread_id = $2`, id, threadID).Scan(new(int)); errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			} else if err != nil {
 				return err

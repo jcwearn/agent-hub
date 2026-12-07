@@ -106,7 +106,7 @@ type Store interface {
 	LiveSessions(ctx context.Context) ([]store.Session, error)
 	EndSession(ctx context.Context, id int64, state, reason string) (store.Session, error)
 	RunningTurn(ctx context.Context, threadID int64) (store.Turn, error)
-	EndTurn(ctx context.Context, id int64, status string, usage json.RawMessage, reason string) (store.Turn, error)
+	EndTurn(ctx context.Context, id int64, status string, usage json.RawMessage, reason string) (store.Turn, store.Event, error)
 	AppendEvent(ctx context.Context, threadID int64, turnID *int64, kind string, payload json.RawMessage) (store.Event, error)
 	Audit(ctx context.Context, e store.AuditEvent) (store.AuditEvent, error)
 }
@@ -291,8 +291,10 @@ func (m *Manager) end(ctx context.Context, s store.Session, state, outcome, acto
 		if state == store.SessionCrashed {
 			status = store.TurnFailed
 		}
-		if _, err := m.store.EndTurn(ctx, t.ID, status, nil, reason); err != nil {
+		if _, e, err := m.store.EndTurn(ctx, t.ID, status, nil, reason); err != nil {
 			slog.Error("end turn", "turn", t.ID, "err", err)
+		} else {
+			m.publish(e)
 		}
 	}
 	m.deletePod(ctx, s.Pod)
@@ -496,6 +498,10 @@ func (m *Manager) event(ctx context.Context, s store.Session, state, reason stri
 		slog.Error("session event", "session", s.ID, "err", err)
 		return
 	}
+	m.publish(e)
+}
+
+func (m *Manager) publish(e store.Event) {
 	if m.OnEvent != nil {
 		m.OnEvent(e)
 	}

@@ -50,4 +50,10 @@ describe('ThreadTitle', () => {
     expect(screen.getByRole('alert').textContent).toBe('title must be 1 to 200 characters')
     expect(screen.getByRole('textbox', { name: 'Thread title' })).toBeTruthy()
   })
+
+  it('opens the editor from the title itself', async () => {
+    render(<ThreadTitle title="Old" onRename={vi.fn()} />)
+    await userEvent.click(screen.getByRole('heading', { name: 'Old' }))
+    expect(screen.getByRole('textbox', { name: 'Thread title' })).toBeTruthy()
+  })
 })

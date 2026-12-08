@@ -51,12 +51,19 @@ export function ThreadTitle({ title, onRename }: ThreadTitleProps) {
 
   if (draft === null) {
     return (
-      <div className="flex min-w-0 items-center gap-1">
-        <h1 className="truncate text-base font-semibold">{title}</h1>
+      <div className="group/title flex min-w-0 items-center gap-1">
+        {/* The title itself opens the editor on a tap or click; the pencil is
+            the keyboard's way in, and shows on hover where there is one. */}
+        <h1
+          className="-mx-1 cursor-text truncate rounded-md px-1 py-1 text-base font-semibold hover:bg-accent"
+          onClick={() => setDraft(title)}
+        >
+          {title}
+        </h1>
         <Button
           variant="ghost"
           size="icon"
-          className="size-10 shrink-0 md:size-8"
+          className="size-8 shrink-0 opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100"
           aria-label="Rename thread"
           onClick={() => setDraft(title)}
         >

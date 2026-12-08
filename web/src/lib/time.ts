@@ -18,3 +18,13 @@ export function relativeTime(iso: string, now: Date = new Date()): string {
   }
   return 'just now'
 }
+
+export type Day = 'Today' | 'Yesterday' | 'Earlier'
+
+// dayOf places an ISO timestamp under Today, Yesterday or Earlier, by the
+// local calendar day rather than by 24-hour spans.
+export function dayOf(iso: string, now: Date = new Date()): Day {
+  const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((start(now) - start(new Date(iso))) / (24 * 3600 * 1000))
+  return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier'
+}

@@ -739,3 +739,51 @@ test('no restart when CLAUDE.md did not change, and no reload without skills', a
   fake.end()
   await done
 })
+
+test('a new session waits for its first message, then starts inside its only repo', async () => {
+  const ws = fakeWorkspace()
+  const dirs: string[][] = []
+  const { fake, host } = harness(undefined, undefined, {
+    workspace: ws,
+    startIn: (repoDirs) => {
+      dirs.push(repoDirs)
+      return repoDirs.length === 1 ? `/workspace/${repoDirs[0]}` : '/workspace'
+    },
+  })
+  // The mode picked before anything is sent is kept for the first query.
+  await host.handle({ type: 'set_mode', mode: 'plan' })
+  const checkout = host.handle({ type: 'checkout', repos: ['octo/app'] })
+  await host.handle({ type: 'user', messageId: 1, text: 'look at @app' })
+  await tick()
+  assert.equal(fake.started.length, 0, 'no query while the checkout runs')
+
+  ws.pending[0].done(checkedOut(true))
+  await checkout
+  const next = await fake.prompt.next()
+  assert.equal(content(next), 'look at @app')
+  assert.deepEqual(dirs, [['app']])
+  assert.equal(fake.started.length, 1)
+  assert.equal(fake.options.cwd, '/workspace/app')
+  assert.equal(fake.options.permissionMode, 'plan')
+
+  // It started after the checkout, so it already has the skills and the new
+  // CLAUDE.md: nothing to reload, and the end of the turn restarts nothing.
+  fake.emit({ type: 'result', subtype: 'success' })
+  await tick()
+  assert.deepEqual(fake.calls, [])
+})
+
+test('a resumed session starts at once, where it started before', async () => {
+  let asked = false
+  const { fake } = harness('sess-0', undefined, {
+    options: { cwd: '/workspace/app' },
+    startIn: () => {
+      asked = true
+      return '/workspace'
+    },
+  })
+  await tick()
+  assert.equal(fake.started.length, 1)
+  assert.equal(fake.options.cwd, '/workspace/app')
+  assert.equal(asked, false)
+})

@@ -27,11 +27,17 @@ const token = required('SESSION_TOKEN')
 const workspace = process.env.WORKSPACE ?? '/workspace'
 const stateDir = join(workspace, '.agent-host')
 const sessionFile = join(stateDir, 'session-id')
+// Where the session started: a resumed session must start there again, as
+// Claude Code keeps sessions per directory.
+const cwdFile = join(stateDir, 'session-cwd')
 
 mkdirSync(stateDir, { recursive: true })
 const resume = existsSync(sessionFile)
   ? readFileSync(sessionFile, 'utf8').trim() || undefined
   : undefined
+
+const startDir =
+  (resume && existsSync(cwdFile) && readFileSync(cwdFile, 'utf8').trim()) || workspace
 
 const sdkPackage = join(
   dirname(fileURLToPath(import.meta.resolve('@anthropic-ai/claude-agent-sdk'))),
@@ -68,8 +74,16 @@ const host: Host = new Host({
       checkout: (repos) => host.checkout(repos),
     }),
   }),
+  startIn: (repoDirs) => {
+    const dir = repoDirs.length === 1 ? join(workspace, repoDirs[0]) : workspace
+    writeFileSync(cwdFile, dir)
+    return dir
+  },
   options: {
-    cwd: workspace,
+    cwd: startDir,
+    // The whole workspace stays readable without prompts: repos added later
+    // sit beside the one the session started in.
+    additionalDirectories: [workspace],
     permissionMode: (process.env.START_MODE || 'acceptEdits') as PermissionMode,
     includePartialMessages: true,
     settingSources: ['user', 'project', 'local'],

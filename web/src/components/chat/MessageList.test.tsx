@@ -93,6 +93,19 @@ describe('working row', () => {
     vi.useRealTimers()
   })
 
+  it('marks only waiting on the user in the attention colour', () => {
+    const dots = (activity: string) => {
+      const { container, unmount } = render(
+        <MessageList threadId={1} items={[]} streaming="" working={{ activity }} />,
+      )
+      const html = container.innerHTML
+      unmount()
+      return html
+    }
+    expect(dots('Waiting for you')).toContain('bg-attention')
+    expect(dots('Thinking')).not.toContain('bg-attention')
+  })
+
   it('is absent when no turn runs', () => {
     render(<MessageList threadId={1} items={[]} streaming="" />)
     expect(screen.queryByRole('status')).toBeNull()

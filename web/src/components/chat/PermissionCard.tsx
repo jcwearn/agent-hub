@@ -118,7 +118,7 @@ export function CardFrame({
   return (
     <section
       aria-label={label}
-      className={`rounded-md border p-3 text-sm ${open ? 'border-amber-500/60 bg-amber-500/5' : 'opacity-75'}`}
+      className={`rounded-md border p-3 text-sm ${open ? 'border-attention/60 bg-attention/5' : 'opacity-75'}`}
     >
       {children}
     </section>

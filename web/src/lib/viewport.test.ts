@@ -1,15 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { headerHiddenAfter, useVisualViewport } from './viewport'
-
-describe('headerHiddenAfter', () => {
-  it('hides going down, shows going up or near the top, ignores small moves', () => {
-    expect(headerHiddenAfter(100, 300)).toBe(true)
-    expect(headerHiddenAfter(300, 200)).toBe(false)
-    expect(headerHiddenAfter(300, 305)).toBeNull()
-    expect(headerHiddenAfter(0, 20)).toBe(false)
-  })
-})
+import { useVisualViewport } from './viewport'
 
 describe('useVisualViewport', () => {
   afterEach(() => vi.unstubAllGlobals())

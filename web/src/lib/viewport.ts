@@ -30,17 +30,3 @@ export function useVisualViewport(): Viewport | null {
   }, [])
   return vp
 }
-
-/** How far the chat must scroll one way before the header follows. */
-export const SCROLL_SLOP = 12
-
-/**
- * Whether the header hides after a scroll from `from` to `to`: hidden going
- * down through the chat (towards newer messages), shown going back up or near
- * the top. A move smaller than SCROLL_SLOP changes nothing (null).
- */
-export function headerHiddenAfter(from: number, to: number): boolean | null {
-  if (to < SCROLL_SLOP * 4) return false
-  if (Math.abs(to - from) < SCROLL_SLOP) return null
-  return to > from
-}

@@ -14,43 +14,31 @@ import {
 } from '@/lib/api'
 import { useThreadEvents } from '@/lib/events'
 import { mentionedRepos } from '@/lib/mentions'
-import { headerHiddenAfter } from '@/lib/viewport'
-import { Collapse } from '@/components/ui/collapse'
 import { Composer, type Command } from './Composer'
 import { MessageList } from './MessageList'
 import { RepoChips } from './RepoChips'
 import { FilesPanel } from './FilesPanel'
-import { SessionBar, TasksPanel } from './SessionBar'
+import { SessionHeader, SessionSettings, TasksPanel } from './SessionBar'
 
 /** How close to the bottom counts as following along. */
 const FOLLOW_PX = 120
-
-/** A phone: the header gives the chat its room while typing or reading. */
-const narrow = () =>
-  typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches
 
 /** One thread's chat. Mount it with key={thread.id}: its transcript belongs
  * to one thread. */
 export function ChatView({
   thread,
   onThread,
-  onHeaderHidden,
+  leading,
 }: {
   thread: Thread
   onThread: (t: Thread) => void
-  /** Told when the page's header should fold away with this view's own. */
-  onHeaderHidden?: (hidden: boolean) => void
+  /** The start of the header row: the drawer button and the title. */
+  leading?: React.ReactNode
 }) {
   const { transcript, connected } = useThreadEvents(thread.id)
   const scroller = useRef<HTMLDivElement>(null)
   const following = useRef(true)
-  /** The scroll position last seen, by the user or by following along. */
-  const lastTop = useRef(0)
-  const [typing, setTyping] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
-  const [scrolledDown, setScrolledDown] = useState(false)
-  const headerHidden = narrow() && (typing || scrolledDown)
-  useEffect(() => onHeaderHidden?.(headerHidden), [headerHidden, onHeaderHidden])
   const [repos, setRepos] = useState<string[]>([])
 
   // The repos a message can name. Without them @ just completes nothing.
@@ -83,8 +71,6 @@ export function ChatView({
     const el = scroller.current
     if (el && following.current) {
       el.scrollTop = el.scrollHeight
-      // Following new output is not the user scrolling down.
-      lastTop.current = el.scrollTop
     }
   })
 
@@ -93,11 +79,6 @@ export function ChatView({
     if (!el) return
     const onScroll = () => {
       following.current = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_PX
-      const hidden = headerHiddenAfter(lastTop.current, el.scrollTop)
-      if (hidden !== null) {
-        setScrolledDown(hidden)
-        lastTop.current = el.scrollTop
-      }
     }
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => el.removeEventListener('scroll', onScroll)
@@ -130,32 +111,46 @@ export function ChatView({
     [id, onThread],
   )
 
+  // A new thread centres a greeting and the message box, as claude.ai does.
+  // The elements keep their places either way, so the composer (and what is
+  // typed in it) survives the first message.
+  const empty = transcript.items.length === 0 && !transcript.streaming
+
   return (
     <div className="flex h-full flex-col">
-      <Collapse open={!headerHidden}>
-        <SessionBar
+      <header className="flex min-h-14 flex-wrap items-center gap-x-2 border-b px-3 md:px-6">
+        {leading}
+        <div className="order-last w-full empty:hidden md:order-none md:w-auto md:min-w-0 md:flex-1">
+          <RepoChips threadId={id} busy={transcript.turnId !== null} errors={checkoutErrors} />
+        </div>
+        <SessionHeader
           session={transcript.session}
           reason={transcript.sessionReason}
-          model={thread.model ?? ''}
-          mode={transcript.mode || thread.mode}
           rateLimits={transcript.rateLimits}
-          onModel={onModel}
-          onMode={onMode}
           onStop={() => stopSession(id)}
           onFiles={() => setFilesOpen(true)}
         />
-        <RepoChips threadId={id} busy={transcript.turnId !== null} errors={checkoutErrors} />
-      </Collapse>
+      </header>
       {!connected && transcript.lastSeq > 0 && (
         <p className="border-b bg-muted/40 px-3 py-1 text-xs text-muted-foreground md:px-6">
           Reconnecting…
         </p>
       )}
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        {transcript.items.length === 0 && !transcript.streaming ? (
-          <p className="p-6 text-center text-sm text-muted-foreground">
-            Send a message to start. The agent works in this thread&apos;s own workspace.
-          </p>
+      <div
+        ref={scroller}
+        className={
+          empty
+            ? 'flex min-h-0 flex-1 flex-col justify-end px-3 pb-6'
+            : 'min-h-0 flex-1 overflow-y-auto overscroll-contain'
+        }
+      >
+        {empty ? (
+          <div className="mx-auto w-full max-w-3xl text-center">
+            <h2 className="text-2xl font-medium tracking-tight">What should we work on?</h2>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Name a repo with @. The agent works in this thread&apos;s own workspace.
+            </p>
+          </div>
         ) : (
           <MessageList threadId={id} items={transcript.items} streaming={transcript.streaming} />
         )}
@@ -166,11 +161,19 @@ export function ChatView({
         planOpen={openPlanId !== null}
         repos={repos}
         commands={commands}
-        onFocusChange={setTyping}
         onUpload={onUpload}
         onSend={onSend}
         onInterrupt={() => interrupt(id)}
+        footer={
+          <SessionSettings
+            model={thread.model ?? ''}
+            mode={transcript.mode || thread.mode}
+            onModel={onModel}
+            onMode={onMode}
+          />
+        }
       />
+      <div className={empty ? 'min-h-0 flex-1' : 'hidden'} aria-hidden />
       <FilesPanel
         threadId={id}
         repos={transcript.workspace.repos}

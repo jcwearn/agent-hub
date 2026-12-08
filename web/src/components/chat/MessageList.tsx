@@ -63,7 +63,7 @@ function Entry({ threadId, item }: { threadId: number; item: Item }) {
   switch (item.kind) {
     case 'user':
       return (
-        <div className="ml-auto w-fit max-w-[85%] rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
+        <div className="ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-4 py-2.5 text-sm">
           {item.attachments.length > 0 && (
             <Attachments threadId={threadId} attachments={item.attachments} />
           )}

@@ -101,6 +101,48 @@ test("a user frame reaches the SDK's prompt stream and is reported delivered", a
   await done
 })
 
+test('a message with attachments reaches the SDK as the content the builder makes', async () => {
+  const built: unknown[] = []
+  const { fake, host, sent, done } = harness(undefined, undefined, {
+    content: async (messageId, text, refs) => {
+      built.push([messageId, text, refs.map((r) => r.id)])
+      return [{ type: 'text', text: `${text} + ${refs.length} files` }]
+    },
+  })
+  await host.handle({
+    type: 'user',
+    messageId: 9,
+    text: 'look',
+    attachments: [{ id: 1, name: 'a.png', mediaType: 'image/png', size: 3 }],
+  })
+  const next = await fake.prompt.next()
+  assert.deepEqual(content(next), [{ type: 'text', text: 'look + 1 files' }])
+  assert.deepEqual(built, [[9, 'look', [1]]])
+  assert.deepEqual(sent[0], { type: 'delivered', messageId: 9 })
+  fake.end()
+  await done
+})
+
+test('a failing builder still delivers the message, saying the files are missing', async () => {
+  const { fake, host, done } = harness(undefined, undefined, {
+    content: async () => {
+      throw new Error('disk full')
+    },
+  })
+  await host.handle({
+    type: 'user',
+    messageId: 9,
+    text: 'look',
+    attachments: [{ id: 1, name: 'a.png', mediaType: 'image/png', size: 3 }],
+  })
+  assert.match(
+    content(await fake.prompt.next()) as unknown as string,
+    /^look\n\n\(agent-hub could not attach .*disk full/,
+  )
+  fake.end()
+  await done
+})
+
 test('a message sent again (after a reconnect) reaches the SDK once', async () => {
   const { fake, host, sent, done } = harness()
   await host.handle({ type: 'user', messageId: 1, text: 'a' })

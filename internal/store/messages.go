@@ -11,8 +11,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ErrInvalidMessage is returned for a message that is blank or too long.
-var ErrInvalidMessage = errors.New("message must be 1 to 100000 characters")
+// ErrInvalidMessage is returned for a message that is too long, or blank
+// with nothing attached.
+var ErrInvalidMessage = errors.New("message must be 1 to 100000 characters, or attach a file")
 
 // ErrInvalidClientID is returned when a message's client id is not a UUID.
 var ErrInvalidClientID = errors.New("client id must be a UUID")
@@ -48,6 +49,8 @@ type Message struct {
 	CreatedBy   string     `json:"createdBy"`
 	CreatedAt   time.Time  `json:"createdAt"`
 	DeliveredAt *time.Time `json:"deliveredAt,omitempty"`
+	// Attachments are the files sent with it, in upload order.
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
 const messageColumns = `id, thread_id, client_id::text, text, state, created_by, created_at, delivered_at`
@@ -62,11 +65,15 @@ func scanMessage(row pgx.Row) (Message, error) {
 }
 
 // CreateMessage queues a message and records it in the transcript in one
-// transaction. clientID makes it idempotent: a retry with the same id returns
-// the first message and a nil event, and appends nothing.
-func (s *Store) CreateMessage(ctx context.Context, threadID int64, clientID, text, createdBy string) (Message, *Event, error) {
-	if strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > MaxMessageLen {
+// transaction, claiming the attachments (ids of the thread's unclaimed
+// uploads) for it. clientID makes it idempotent: a retry with the same id
+// returns the first message and a nil event, and appends nothing.
+func (s *Store) CreateMessage(ctx context.Context, threadID int64, clientID, text, createdBy string, attachments []int64) (Message, *Event, error) {
+	if utf8.RuneCountInString(text) > MaxMessageLen || (strings.TrimSpace(text) == "" && len(attachments) == 0) {
 		return Message{}, nil, ErrInvalidMessage
+	}
+	if len(attachments) > MaxMessageAttachments {
+		return Message{}, nil, ErrInvalidAttachments
 	}
 	var (
 		msg Message
@@ -74,7 +81,7 @@ func (s *Store) CreateMessage(ctx context.Context, threadID int64, clientID, tex
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		msg, ev, err = insertMessage(ctx, tx, threadID, clientID, text, createdBy)
+		msg, ev, err = insertMessage(ctx, tx, threadID, clientID, text, createdBy, attachments)
 		return err
 	})
 	switch pgCode(err) {
@@ -89,9 +96,10 @@ func (s *Store) CreateMessage(ctx context.Context, threadID int64, clientID, tex
 	return msg, ev, nil
 }
 
-// insertMessage queues a message and appends its event in tx, or returns
-// the message already queued with clientID and a nil event.
-func insertMessage(ctx context.Context, tx pgx.Tx, threadID int64, clientID, text, createdBy string) (Message, *Event, error) {
+// insertMessage queues a message, claims its attachments and appends its
+// event in tx, or returns the message already queued with clientID and a nil
+// event.
+func insertMessage(ctx context.Context, tx pgx.Tx, threadID int64, clientID, text, createdBy string, attachments []int64) (Message, *Event, error) {
 	msg, err := scanMessage(tx.QueryRow(ctx, `
 		INSERT INTO messages (thread_id, client_id, text, created_by) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (thread_id, client_id) DO NOTHING RETURNING `+messageColumns,
@@ -99,9 +107,17 @@ func insertMessage(ctx context.Context, tx pgx.Tx, threadID int64, clientID, tex
 	if errors.Is(err, ErrNotFound) {
 		msg, err = scanMessage(tx.QueryRow(ctx,
 			`SELECT `+messageColumns+` FROM messages WHERE thread_id = $1 AND client_id = $2`, threadID, clientID))
+		if err != nil {
+			return msg, nil, err
+		}
+		// A retry: the first attempt claimed them.
+		msg.Attachments, err = messageAttachments(ctx, tx, msg.ID)
 		return msg, nil, err
 	}
 	if err != nil {
+		return msg, nil, err
+	}
+	if msg.Attachments, err = claimAttachments(ctx, tx, threadID, msg.ID, attachments); err != nil {
 		return msg, nil, err
 	}
 	e, err := appendStoreEvent(ctx, tx, threadID, EventUserMessage, msg)
@@ -168,7 +184,15 @@ func (s *Store) QueuedMessages(ctx context.Context, threadID int64) ([]Message, 
 		}
 		msgs = append(msgs, m)
 	}
-	return msgs, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range msgs {
+		if msgs[i].Attachments, err = messageAttachments(ctx, s.pool, msgs[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return msgs, nil
 }
 
 // appendStoreEvent appends an event outside any turn whose payload the store

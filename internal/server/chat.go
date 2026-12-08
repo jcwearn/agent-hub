@@ -25,7 +25,9 @@ import (
 // ChatStore is what the chat API needs from the database.
 type ChatStore interface {
 	Thread(ctx context.Context, id int64) (store.Thread, error)
-	CreateMessage(ctx context.Context, threadID int64, clientID, text, createdBy string) (store.Message, *store.Event, error)
+	CreateMessage(ctx context.Context, threadID int64, clientID, text, createdBy string, attachments []int64) (store.Message, *store.Event, error)
+	CreateAttachment(ctx context.Context, threadID int64, name, mediaType string, data []byte, createdBy string) (store.Attachment, error)
+	Attachment(ctx context.Context, threadID, id int64) (store.Attachment, error)
 	MarkMessageFailed(ctx context.Context, threadID, id int64, reason string) (*store.Event, error)
 	SetThreadModel(ctx context.Context, id int64, model string) (store.Thread, error)
 	SetThreadMode(ctx context.Context, id int64, mode string) (store.Thread, error)
@@ -93,16 +95,18 @@ const (
 
 func (s *Server) chatRoutes(mux *http.ServeMux) {
 	routes := map[string]http.HandlerFunc{
-		"POST /api/threads/{id}/messages":                s.postMessage,
-		"POST /api/threads/{id}/interrupt":               s.interrupt,
-		"POST /api/threads/{id}/tasks/{taskId}/stop":     s.stopTask,
-		"PATCH /api/threads/{id}/model":                  s.setModel,
-		"PATCH /api/threads/{id}/mode":                   s.setMode,
-		"POST /api/threads/{id}/permissions/{requestId}": s.decide,
-		"POST /api/threads/{id}/handoffs/{requestId}":    s.answerHandoff,
-		"POST /api/threads/{id}/session/stop":            s.stopSession,
-		"GET /api/threads/{id}/repos":                    s.threadRepos,
-		"GET /api/threads/{id}/events":                   s.events,
+		"POST /api/threads/{id}/messages":                  s.postMessage,
+		"POST /api/threads/{id}/interrupt":                 s.interrupt,
+		"POST /api/threads/{id}/tasks/{taskId}/stop":       s.stopTask,
+		"PATCH /api/threads/{id}/model":                    s.setModel,
+		"PATCH /api/threads/{id}/mode":                     s.setMode,
+		"POST /api/threads/{id}/permissions/{requestId}":   s.decide,
+		"POST /api/threads/{id}/handoffs/{requestId}":      s.answerHandoff,
+		"POST /api/threads/{id}/session/stop":              s.stopSession,
+		"GET /api/threads/{id}/repos":                      s.threadRepos,
+		"POST /api/threads/{id}/attachments":               s.uploadAttachment,
+		"GET /api/threads/{id}/attachments/{attachmentId}": s.attachment,
+		"GET /api/threads/{id}/events":                     s.events,
 	}
 	for pattern, h := range routes {
 		mux.HandleFunc(pattern, s.withChat(h))
@@ -159,6 +163,8 @@ type messageBody struct {
 	Text     string `json:"text"`
 	// Repos are the repos the message names (@repo), by owner/name or name.
 	Repos []string `json:"repos"`
+	// Attachments are ids of the thread's uploads to send with it.
+	Attachments []int64 `json:"attachments"`
 }
 
 // postMessage queues a message and makes sure a session is up to take it.
@@ -175,7 +181,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	msg, ev, err := chat.Store.CreateMessage(r.Context(), id, body.ClientID, body.Text, user)
+	msg, ev, err := chat.Store.CreateMessage(r.Context(), id, body.ClientID, body.Text, user, body.Attachments)
 	if err != nil {
 		writeStoreError(w, r, err)
 		return

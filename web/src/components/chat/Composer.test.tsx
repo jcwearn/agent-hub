@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { Composer } from './Composer'
@@ -11,7 +11,7 @@ describe('Composer', () => {
     expect(screen.queryByRole('button', { name: 'Interrupt' })).toBeNull()
     const box = screen.getByRole('textbox', { name: 'Message' })
     await userEvent.type(box, 'Fix it{Enter}')
-    expect(onSend).toHaveBeenCalledWith('Fix it')
+    expect(onSend).toHaveBeenCalledWith('Fix it', [])
     expect((box as HTMLTextAreaElement).value).toBe('')
   })
 
@@ -23,7 +23,7 @@ describe('Composer', () => {
     expect(screen.queryByRole('button', { name: 'Interrupt and send' })).toBeNull()
     await userEvent.type(box, 'Smaller steps')
     await userEvent.click(screen.getByRole('button', { name: 'Keep planning' }))
-    expect(onSend).toHaveBeenCalledWith('Smaller steps')
+    expect(onSend).toHaveBeenCalledWith('Smaller steps', [])
   })
 
   it('keeps Shift+Enter as a newline and refuses a blank message', async () => {
@@ -71,9 +71,31 @@ describe('MessageList', () => {
         threadId={1}
         streaming=""
         items={[
-          { kind: 'user', id: 1, text: 'first', createdBy: 'me', state: 'delivered' },
-          { kind: 'user', id: 2, text: 'second', createdBy: 'me', state: 'queued' },
-          { kind: 'user', id: 3, text: 'third', createdBy: 'me', state: 'failed', reason: 'busy' },
+          {
+            kind: 'user',
+            id: 1,
+            text: 'first',
+            createdBy: 'me',
+            state: 'delivered',
+            attachments: [],
+          },
+          {
+            kind: 'user',
+            id: 2,
+            text: 'second',
+            createdBy: 'me',
+            state: 'queued',
+            attachments: [],
+          },
+          {
+            kind: 'user',
+            id: 3,
+            text: 'third',
+            createdBy: 'me',
+            state: 'failed',
+            reason: 'busy',
+            attachments: [],
+          },
         ]}
       />,
     )
@@ -147,7 +169,7 @@ describe('Composer autocomplete', () => {
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(onSend).not.toHaveBeenCalled()
     await userEvent.type(box, 'now{Enter}')
-    expect(onSend).toHaveBeenCalledWith('fix @alert-agent now')
+    expect(onSend).toHaveBeenCalledWith('fix @alert-agent now', [])
   })
 
   it('completes a command at the start by tapping, and not mid-message', async () => {
@@ -181,7 +203,7 @@ describe('Composer autocomplete', () => {
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('listbox')).toBeNull()
     await userEvent.keyboard('{Enter}')
-    expect(onSend).toHaveBeenCalledWith('mail @k3s')
+    expect(onSend).toHaveBeenCalledWith('mail @k3s', [])
   })
 })
 
@@ -206,5 +228,124 @@ describe('Composer focus', () => {
     expect(onFocusChange).toHaveBeenLastCalledWith(true)
     await userEvent.tab()
     expect(onFocusChange).toHaveBeenLastCalledWith(false)
+  })
+})
+
+describe('Composer attachments', () => {
+  const uploaded = (id: number, name: string, mediaType = 'text/plain') => ({
+    id,
+    name,
+    mediaType,
+    size: 3,
+  })
+
+  it('uploads picked files and sends their ids, even with no text', async () => {
+    let finish!: () => void
+    const onUpload = vi.fn(
+      (f: File) =>
+        new Promise<ReturnType<typeof uploaded>>((resolve) => {
+          finish = () => resolve(uploaded(7, f.name))
+        }),
+    )
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    render(<Composer busy={false} onUpload={onUpload} onSend={onSend} onInterrupt={vi.fn()} />)
+    await userEvent.upload(
+      screen.getByLabelText('Attach files', { selector: 'input' }),
+      new File(['log'], 'build.log', { type: 'text/plain' }),
+    )
+    expect(onUpload).toHaveBeenCalledOnce()
+    expect(screen.getByLabelText('Uploading')).toBeTruthy()
+    // Sending waits for the upload.
+    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
+    finish()
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(onSend).toHaveBeenCalledWith('', [7])
+    expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull()
+  })
+
+  it('takes pasted and dropped files, and a removed one is not sent', async () => {
+    let n = 0
+    const onUpload = vi.fn(async (f: File) => uploaded(++n, f.name))
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    render(<Composer busy={false} onUpload={onUpload} onSend={onSend} onInterrupt={vi.fn()} />)
+    const box = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.paste(box, {
+      clipboardData: { files: [new File(['a'], 'a.txt')] },
+    })
+    fireEvent.drop(box.parentElement!.parentElement!, {
+      dataTransfer: { files: [new File(['b'], 'b.txt')], types: ['Files'] },
+    })
+    await waitFor(() => expect(onUpload).toHaveBeenCalledTimes(2))
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove a.txt' }))
+    await userEvent.type(box, 'see{Enter}')
+    expect(onSend).toHaveBeenCalledWith('see', [2])
+  })
+
+  it('refuses a file over the cap, or past five, without uploading it', async () => {
+    const onUpload = vi.fn(async (f: File) => uploaded(1, f.name))
+    render(<Composer busy={false} onUpload={onUpload} onSend={vi.fn()} onInterrupt={vi.fn()} />)
+    const big = new File(['x'], 'big.bin')
+    Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 })
+    const many = Array.from({ length: 6 }, (_, i) => new File(['x'], `f${i}.txt`))
+    await userEvent.upload(screen.getByLabelText('Attach files', { selector: 'input' }), [
+      big,
+      ...many,
+    ])
+    expect(screen.getByText('bigger than 10 MB')).toBeTruthy()
+    expect(screen.getByText('at most 5 files a message')).toBeTruthy()
+    expect(onUpload).toHaveBeenCalledTimes(5)
+  })
+
+  it('shows an upload error on the chip', async () => {
+    const onUpload = vi.fn().mockRejectedValue(new Error('a file can be at most 10 MB'))
+    render(<Composer busy={false} onUpload={onUpload} onSend={vi.fn()} onInterrupt={vi.fn()} />)
+    await userEvent.upload(
+      screen.getByLabelText('Attach files', { selector: 'input' }),
+      new File(['x'], 'x.txt'),
+    )
+    expect(await screen.findByText('a file can be at most 10 MB')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('has no attach button while a plan waits', () => {
+    render(
+      <Composer busy={false} planOpen onUpload={vi.fn()} onSend={vi.fn()} onInterrupt={vi.fn()} />,
+    )
+    expect(screen.queryByRole('button', { name: 'Attach files' })).toBeNull()
+  })
+})
+
+describe('MessageList attachments', () => {
+  it('shows images as thumbnails and other files as links', () => {
+    render(
+      <MessageList
+        threadId={4}
+        streaming=""
+        items={[
+          {
+            kind: 'user',
+            id: 1,
+            text: '',
+            createdBy: 'me',
+            state: 'delivered',
+            attachments: [
+              { id: 7, name: 'shot.png', mediaType: 'image/png', size: 3 },
+              { id: 8, name: 'build.log', mediaType: 'text/plain', size: 3 },
+            ],
+          },
+        ]}
+      />,
+    )
+    expect(screen.getByRole('img', { name: 'shot.png' }).getAttribute('src')).toBe(
+      '/api/threads/4/attachments/7',
+    )
+    expect(screen.getByRole('link', { name: 'build.log' }).getAttribute('href')).toBe(
+      '/api/threads/4/attachments/8',
+    )
   })
 })

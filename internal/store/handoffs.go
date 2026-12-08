@@ -121,7 +121,7 @@ func (s *Store) AnswerHandoff(ctx context.Context, threadID int64, requestID, re
 			return err
 		}
 		var ev *Event
-		msg, ev, err = insertMessage(ctx, tx, threadID, clientID, compose(h), by)
+		msg, ev, err = insertMessage(ctx, tx, threadID, clientID, compose(h), by, nil)
 		if err != nil {
 			return err
 		}

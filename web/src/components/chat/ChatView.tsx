@@ -4,6 +4,7 @@ import {
   interrupt,
   listRepos,
   sendMessage,
+  uploadAttachment,
   setMode,
   setModel,
   stopSession,
@@ -109,13 +110,15 @@ export function ChatView({
   )
   const openPlanId = openPlan?.kind === 'permission' ? openPlan.id : null
   const onSend = useCallback(
-    async (text: string) => {
+    async (text: string, attachments: number[]) => {
       following.current = true
       if (openPlanId) await decidePermission(id, openPlanId, { allow: false, message: text })
-      else await sendMessage(id, crypto.randomUUID(), text, mentionedRepos(text, repos))
+      else
+        await sendMessage(id, crypto.randomUUID(), text, mentionedRepos(text, repos), attachments)
     },
     [id, openPlanId, repos],
   )
+  const onUpload = useCallback((file: File) => uploadAttachment(id, file), [id])
   const onModel = useCallback(
     async (model: string) => onThread(await setModel(id, model || null)),
     [id, onThread],
@@ -161,6 +164,7 @@ export function ChatView({
         repos={repos}
         commands={commands}
         onFocusChange={setTyping}
+        onUpload={onUpload}
         onSend={onSend}
         onInterrupt={() => interrupt(id)}
       />

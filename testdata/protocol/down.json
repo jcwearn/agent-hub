@@ -32,5 +32,14 @@
     "allow": true,
     "remember": true
   },
-  { "type": "checkout", "repos": ["octo/app", "octo/infra"] }
+  { "type": "checkout", "repos": ["octo/app", "octo/infra"] },
+  {
+    "type": "user",
+    "messageId": 43,
+    "text": "What is wrong here?",
+    "attachments": [
+      { "id": 7, "name": "error.png", "mediaType": "image/png", "size": 48213 },
+      { "id": 8, "name": "build.log", "mediaType": "text/plain", "size": 1200 }
+    ]
+  }
 ]

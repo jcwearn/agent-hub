@@ -208,7 +208,7 @@ func (c *conn) serve(ctx context.Context) error {
 		return err
 	}
 	for _, m := range queued {
-		if err := c.write(ctx, userFrame{Type: "user", MessageID: m.ID, Text: m.Text}); err != nil {
+		if err := c.write(ctx, newUserFrame(m)); err != nil {
 			return err
 		}
 	}
@@ -616,7 +616,7 @@ func (r *Relay) send(ctx context.Context, threadID int64, frame any) error {
 
 // SendUser passes a queued message to the thread's agent-host.
 func (r *Relay) SendUser(ctx context.Context, threadID int64, m store.Message) error {
-	return r.send(ctx, threadID, userFrame{Type: "user", MessageID: m.ID, Text: m.Text})
+	return r.send(ctx, threadID, newUserFrame(m))
 }
 
 // Checkout has the thread's agent-host check out repos (owner/name). Send it

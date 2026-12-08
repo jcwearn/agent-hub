@@ -2,6 +2,8 @@
 // events always give the same transcript, so a reload (a replay from seq 0)
 // and a live session end up identical.
 
+import type { Attachment } from './api'
+
 /** A stored event, as GET /api/threads/{id}/events sends it. */
 export interface StoredEvent {
   seq: number
@@ -21,6 +23,7 @@ export type Item =
       createdBy: string
       state: 'queued' | 'delivered' | 'failed'
       reason?: string
+      attachments: Attachment[]
     }
   | { kind: 'text'; key: string; text: string }
   | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; result?: ToolResult }
@@ -199,6 +202,20 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
           text: str(p.text) ?? '',
           createdBy: str(p.createdBy) ?? '',
           state: p.state === 'delivered' || p.state === 'failed' ? p.state : 'queued',
+          attachments: (Array.isArray(p.attachments) ? p.attachments : []).flatMap((a) => {
+            const r = obj(a)
+            const id = num(r.id)
+            return id === undefined
+              ? []
+              : [
+                  {
+                    id,
+                    name: str(r.name) ?? 'file',
+                    mediaType: str(r.mediaType) ?? '',
+                    size: num(r.size) ?? 0,
+                  },
+                ]
+          }),
         },
       ])
       break

@@ -165,6 +165,7 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 	mux := http.NewServeMux()
 	mux.Handle("/anthropic/", ratelimit.New(anthropicLimit, st, limited).Wrap(http.StripPrefix("/anthropic", proxy)))
 	mux.Handle("GET /session/ws", rel)
+	mux.Handle("GET /session/attachments/{id}", relay.Attachment(st))
 	if gh != nil {
 		gp := ghproxy.New(ghproxy.Config{
 			API: &url.URL{Scheme: "https", Host: "api.github.com"},

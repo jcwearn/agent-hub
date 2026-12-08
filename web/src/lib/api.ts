@@ -38,11 +38,17 @@ async function command(method: string, path: string, body?: unknown): Promise<vo
 }
 
 async function send(method: string, path: string, body?: unknown): Promise<Response> {
-  const res = await fetch(path, {
-    method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
+  return check(
+    await fetch(path, {
+      method,
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  )
+}
+
+/** Throws an ApiError, with the server's message, unless res is ok. */
+async function check(res: Response): Promise<Response> {
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`.trim()
     try {
@@ -82,13 +88,45 @@ export function sendMessage(
   clientId: string,
   text: string,
   repos: string[] = [],
+  attachments: number[] = [],
 ): Promise<void> {
   return command('POST', `/api/threads/${threadId}/messages`, {
     clientId,
     text,
     ...(repos.length ? { repos } : {}),
+    ...(attachments.length ? { attachments } : {}),
   })
 }
+
+/** A file uploaded to a thread, to send with a message. */
+export interface Attachment {
+  id: number
+  name: string
+  /** From the file's bytes: png, jpeg, gif or webp images, text/plain, or
+   * application/octet-stream. */
+  mediaType: string
+  size: number
+}
+
+/** The server's limits on attachments. */
+export const MAX_ATTACHMENT_BYTES = 10 << 20
+export const MAX_MESSAGE_ATTACHMENTS = 5
+
+/** Images the agent sees, and the page shows as thumbnails. */
+export const isImage = (mediaType: string) =>
+  ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mediaType)
+
+export async function uploadAttachment(threadId: number, file: File): Promise<Attachment> {
+  const form = new FormData()
+  form.append('file', file, file.name || 'pasted')
+  const res = await check(
+    await fetch(`/api/threads/${threadId}/attachments`, { method: 'POST', body: form }),
+  )
+  return (await res.json()) as Attachment
+}
+
+export const attachmentUrl = (threadId: number, id: number) =>
+  `/api/threads/${threadId}/attachments/${id}`
 
 /** A repo the GitHub App is installed on, which a message can name. */
 export interface Repo {

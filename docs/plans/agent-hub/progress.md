@@ -8,7 +8,7 @@
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
-| 4. Claude Code parity | In Progress | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.7 merged (#27–#34); K1 deployed 0.17.0 (k3s-cluster #1319), K2 deployed 0.21.0 (k3s-cluster #1321), live checks passed |
+| 4. Claude Code parity | In Progress | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.7 merged (#27–#34), mobile layout fixes (#37, deployed 0.22.0 by k3s-cluster #1322), 4.8 in review; K1 deployed 0.17.0 (k3s-cluster #1319), K2 deployed 0.21.0 (k3s-cluster #1321), live checks passed |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
 | 7. Multi-agent orchestration | Not Started | — | — |
@@ -909,3 +909,36 @@
     - On a phone, the title, session bar and chips fold away (animated, `inert`) while the
       message box has focus. They also fold away scrolling down through the chat, and come back
       scrolling up or near the top. Following new output doesn't count as scrolling down.
+- 2026-12-08: 0.22.0 deployed (k3s-cluster #1322). The phone re-check of the mobile layout is still open.
+- 2026-12-08: 4.8 attachments.
+  - **Migration `0011_attachments.sql`** (the plan said 0010; `thread_repos` took that number).
+    - `attachments` table, with the file in `bytea` and a size check of 1 byte to 10 MB.
+    - `messages.text` may now be empty. The store still refuses a blank message with no files.
+  - **Flow:**
+    - The composer uploads each file as it's picked, pasted or dropped
+      (`POST /api/threads/{id}/attachments`, multipart, one `file` part).
+    - The message then names the upload ids. `CreateMessage` claims them in the same transaction:
+      at most 5, and only the thread's own unsent uploads. A retry returns the claimed ones.
+    - The `user_message` event and the `user` frame carry `{id, name, mediaType, size}`, never the
+      bytes. agent-host fetches each file from `GET /session/attachments/{id}` on :8081, which
+      answers 404 for another thread's ids.
+  - **Type and name:**
+    - The media type comes from the bytes (`http.DetectContentType`), never the browser. A file
+      is png, jpeg, gif or webp, else `text/plain`, else `application/octet-stream`.
+    - The UI's `GET /api/threads/{id}/attachments/{aid}` serves only those four image types
+      inline; everything else is `Content-Disposition: attachment`.
+    - Names keep their last path element, with control characters removed, at most 200 characters.
+  - **agent-host (`attachments.ts`):**
+    - Every file is saved to `/workspace/.attachments/<message>/<name>`. Hidden names get a `_`
+      prefix and repeated names get the id prefixed.
+    - Images up to 3.75 MB are also image blocks. The API caps an image at 5 MB once
+      base64-encoded, so bigger ones are only saved.
+    - The text ends with a list of the files' paths. A file that can't be fetched is listed as such,
+      and the message is still delivered.
+  - **Uploads:** the upload handler gets a 2-minute read deadline (the server's is 30s), for 10 MB
+    from a phone. The gateway doesn't buffer request bodies.
+  - **Not done:**
+    - Uploads that are never sent stay in the table. There's no sweep yet; it's single-user, and
+      each upload is capped at 10 MB.
+    - Plan feedback (Keep planning) carries no files, so the attach button is hidden while a plan
+      waits.

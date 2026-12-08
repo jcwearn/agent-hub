@@ -14,7 +14,7 @@ func TestCreateMessage(t *testing.T) {
 	ctx := t.Context()
 	th := newThread(t, s)
 
-	msg, ev, err := s.CreateMessage(ctx, th.ID, clientA, "  hello  ", "me@example.com")
+	msg, ev, err := s.CreateMessage(ctx, th.ID, clientA, "  hello  ", "me@example.com", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestCreateMessage(t *testing.T) {
 	}
 
 	// A retried POST returns the same message and adds nothing.
-	again, ev2, err := s.CreateMessage(ctx, th.ID, clientA, "hello, but resent", "me@example.com")
+	again, ev2, err := s.CreateMessage(ctx, th.ID, clientA, "hello, but resent", "me@example.com", nil)
 	if err != nil || again.ID != msg.ID || ev2 != nil {
 		t.Errorf("retry = %+v, %v, %v", again, ev2, err)
 	}
@@ -48,7 +48,7 @@ func TestCreateMessage(t *testing.T) {
 		"bad client id": {th.ID, "not-a-uuid", "hi", ErrInvalidClientID},
 		"no thread":     {999999, "1c9d6a3e-0000-4000-8000-000000000003", "hi", ErrNotFound},
 	} {
-		if _, _, err := s.CreateMessage(ctx, tc.thread, tc.client, tc.text, "me@example.com"); !errors.Is(err, tc.want) {
+		if _, _, err := s.CreateMessage(ctx, tc.thread, tc.client, tc.text, "me@example.com", nil); !errors.Is(err, tc.want) {
 			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
 		}
 	}
@@ -59,11 +59,11 @@ func TestSettleMessages(t *testing.T) {
 	ctx := t.Context()
 	th := newThread(t, s)
 
-	first, _, err := s.CreateMessage(ctx, th.ID, clientA, "first", "me@example.com")
+	first, _, err := s.CreateMessage(ctx, th.ID, clientA, "first", "me@example.com", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := s.CreateMessage(ctx, th.ID, "2a7e9b1c-5d3f-4e6a-8b0c-9d1e2f3a4b5c", "second", "me@example.com")
+	second, _, err := s.CreateMessage(ctx, th.ID, "2a7e9b1c-5d3f-4e6a-8b0c-9d1e2f3a4b5c", "second", "me@example.com", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestSettleMessages(t *testing.T) {
 		t.Errorf("deliver missing: err = %v, want ErrNotFound", err)
 	}
 	other := newThread(t, s)
-	third, _, _ := s.CreateMessage(ctx, th.ID, "3b8f0c2d-6e4a-4f7b-9c1d-0e2f3a4b5c6d", "third", "me@example.com")
+	third, _, _ := s.CreateMessage(ctx, th.ID, "3b8f0c2d-6e4a-4f7b-9c1d-0e2f3a4b5c6d", "third", "me@example.com", nil)
 	if _, err := s.MarkMessageDelivered(ctx, other.ID, third.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deliver another thread's message: err = %v, want ErrNotFound", err)
 	}

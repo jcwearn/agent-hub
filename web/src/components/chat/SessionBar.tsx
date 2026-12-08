@@ -69,15 +69,23 @@ export function SessionBar({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-3 py-2 text-xs md:px-6">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2 text-xs md:gap-x-4 md:px-6">
       <span className="flex items-center gap-2" title={reason}>
         <span className={`size-2 rounded-full ${s.dot}`} aria-hidden />
         <span>{s.label}</span>
       </span>
       {live && (
-        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={attempt(onStop)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs"
+          aria-label="Stop session"
+          title="Stop session"
+          onClick={attempt(onStop)}
+        >
           <Square />
-          Stop session
+          {/* On a phone the icon alone, so the bar fits one line. */}
+          <span className="hidden md:inline">Stop session</span>
         </Button>
       )}
       <select
@@ -122,7 +130,7 @@ function Usage({ rateLimits }: { rateLimits: Record<string, RateLimit> }) {
   const shown = windows.filter((w) => rateLimits[w.type]?.utilization !== undefined)
   if (shown.length === 0) return null
   return (
-    <span className="ml-auto flex items-center gap-3" aria-label="Plan usage">
+    <span className="ml-auto hidden items-center gap-3 md:flex" aria-label="Plan usage">
       {shown.map((w) => {
         const r = rateLimits[w.type]
         const pct = Math.round((r.utilization ?? 0) * 100)

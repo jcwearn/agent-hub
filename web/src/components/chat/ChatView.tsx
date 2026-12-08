@@ -13,6 +13,8 @@ import {
 } from '@/lib/api'
 import { useThreadEvents } from '@/lib/events'
 import { mentionedRepos } from '@/lib/mentions'
+import { headerHiddenAfter } from '@/lib/viewport'
+import { Collapse } from '@/components/ui/collapse'
 import { Composer, type Command } from './Composer'
 import { MessageList } from './MessageList'
 import { RepoChips } from './RepoChips'
@@ -21,12 +23,31 @@ import { SessionBar, TasksPanel } from './SessionBar'
 /** How close to the bottom counts as following along. */
 const FOLLOW_PX = 120
 
+/** A phone: the header gives the chat its room while typing or reading. */
+const narrow = () =>
+  typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches
+
 /** One thread's chat. Mount it with key={thread.id}: its transcript belongs
  * to one thread. */
-export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: Thread) => void }) {
+export function ChatView({
+  thread,
+  onThread,
+  onHeaderHidden,
+}: {
+  thread: Thread
+  onThread: (t: Thread) => void
+  /** Told when the page's header should fold away with this view's own. */
+  onHeaderHidden?: (hidden: boolean) => void
+}) {
   const { transcript, connected } = useThreadEvents(thread.id)
   const scroller = useRef<HTMLDivElement>(null)
   const following = useRef(true)
+  /** The scroll position last seen, by the user or by following along. */
+  const lastTop = useRef(0)
+  const [typing, setTyping] = useState(false)
+  const [scrolledDown, setScrolledDown] = useState(false)
+  const headerHidden = narrow() && (typing || scrolledDown)
+  useEffect(() => onHeaderHidden?.(headerHidden), [headerHidden, onHeaderHidden])
   const [repos, setRepos] = useState<string[]>([])
 
   // The repos a message can name. Without them @ just completes nothing.
@@ -57,7 +78,11 @@ export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: T
   // Stay at the bottom while new output arrives, unless the user scrolled up.
   useLayoutEffect(() => {
     const el = scroller.current
-    if (el && following.current) el.scrollTop = el.scrollHeight
+    if (el && following.current) {
+      el.scrollTop = el.scrollHeight
+      // Following new output is not the user scrolling down.
+      lastTop.current = el.scrollTop
+    }
   })
 
   useEffect(() => {
@@ -65,6 +90,11 @@ export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: T
     if (!el) return
     const onScroll = () => {
       following.current = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_PX
+      const hidden = headerHiddenAfter(lastTop.current, el.scrollTop)
+      if (hidden !== null) {
+        setScrolledDown(hidden)
+        lastTop.current = el.scrollTop
+      }
     }
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => el.removeEventListener('scroll', onScroll)
@@ -97,23 +127,25 @@ export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: T
 
   return (
     <div className="flex h-full flex-col">
-      <SessionBar
-        session={transcript.session}
-        reason={transcript.sessionReason}
-        model={thread.model ?? ''}
-        mode={transcript.mode || thread.mode}
-        rateLimits={transcript.rateLimits}
-        onModel={onModel}
-        onMode={onMode}
-        onStop={() => stopSession(id)}
-      />
-      <RepoChips threadId={id} busy={transcript.turnId !== null} errors={checkoutErrors} />
+      <Collapse open={!headerHidden}>
+        <SessionBar
+          session={transcript.session}
+          reason={transcript.sessionReason}
+          model={thread.model ?? ''}
+          mode={transcript.mode || thread.mode}
+          rateLimits={transcript.rateLimits}
+          onModel={onModel}
+          onMode={onMode}
+          onStop={() => stopSession(id)}
+        />
+        <RepoChips threadId={id} busy={transcript.turnId !== null} errors={checkoutErrors} />
+      </Collapse>
       {!connected && transcript.lastSeq > 0 && (
         <p className="border-b bg-muted/40 px-3 py-1 text-xs text-muted-foreground md:px-6">
           Reconnecting…
         </p>
       )}
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {transcript.items.length === 0 && !transcript.streaming ? (
           <p className="p-6 text-center text-sm text-muted-foreground">
             Send a message to start. The agent works in this thread&apos;s own workspace.
@@ -128,6 +160,7 @@ export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: T
         planOpen={openPlanId !== null}
         repos={repos}
         commands={commands}
+        onFocusChange={setTyping}
         onSend={onSend}
         onInterrupt={() => interrupt(id)}
       />

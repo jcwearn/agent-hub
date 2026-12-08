@@ -22,4 +22,21 @@ describe('SessionBar', () => {
     await userEvent.selectOptions(picker, 'plan')
     expect(onMode).toHaveBeenCalledWith('plan')
   })
+
+  it('names the Stop button even where it shows only its icon', async () => {
+    const onStop = vi.fn().mockResolvedValue(undefined)
+    render(
+      <SessionBar
+        session="running"
+        model=""
+        mode="default"
+        rateLimits={{}}
+        onModel={vi.fn()}
+        onMode={vi.fn()}
+        onStop={onStop}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+    expect(onStop).toHaveBeenCalled()
+  })
 })

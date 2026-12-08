@@ -6,8 +6,10 @@ import { ChatView } from '@/components/chat/ChatView'
 import { Sidebar } from '@/components/Sidebar'
 import { ThreadTitle } from '@/components/ThreadTitle'
 import { Button } from '@/components/ui/button'
+import { Collapse } from '@/components/ui/collapse'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { createThread, getMe, listThreads, renameThread, type Thread } from '@/lib/api'
+import { useVisualViewport } from '@/lib/viewport'
 
 export function App() {
   const navigate = useNavigate()
@@ -16,6 +18,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const viewport = useVisualViewport()
 
   useEffect(() => {
     listThreads()
@@ -59,8 +62,18 @@ export function App() {
     />
   )
 
+  // Pinned to the visible part of the screen, so the page itself never
+  // scrolls: only the chat does, and the message box stays above a phone's
+  // keyboard.
   return (
-    <div className="flex h-dvh">
+    <div
+      className="fixed inset-x-0 top-0 flex h-dvh"
+      style={
+        viewport
+          ? { height: viewport.height, transform: `translateY(${viewport.top}px)` }
+          : undefined
+      }
+    >
       <aside className="hidden w-72 shrink-0 border-r bg-muted/30 md:block">{sidebar()}</aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -144,19 +157,30 @@ function Drawer({
 function Page({
   drawer,
   header,
+  headerHidden = false,
+  scrolls = true,
   children,
 }: {
   drawer: React.ReactNode
   header: React.ReactNode
+  /** Fold the header away, to give the content the room. */
+  headerHidden?: boolean
+  /** False when the content scrolls itself, as the chat does: one
+   * scrolling area, not two nested. */
+  scrolls?: boolean
   children: React.ReactNode
 }) {
   return (
     <>
-      <header className="flex min-h-14 items-center gap-2 border-b px-3 md:px-6">
-        {drawer}
-        {header}
-      </header>
-      <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
+      <Collapse open={!headerHidden}>
+        <header className="flex min-h-14 items-center gap-2 border-b px-3 md:px-6">
+          {drawer}
+          {header}
+        </header>
+      </Collapse>
+      <main className={`min-h-0 flex-1 ${scrolls ? 'overflow-y-auto' : 'overflow-hidden'}`}>
+        {children}
+      </main>
     </>
   )
 }
@@ -194,6 +218,7 @@ function ThreadPage({
 }) {
   const { id } = useParams()
   const thread = threads?.find((t) => String(t.id) === id)
+  const [headerHidden, setHeaderHidden] = useState(false)
 
   if (threads === null) {
     return (
@@ -212,6 +237,8 @@ function ThreadPage({
   return (
     <Page
       drawer={drawer}
+      headerHidden={headerHidden}
+      scrolls={false}
       header={
         <ThreadTitle
           key={thread.id}
@@ -220,7 +247,12 @@ function ThreadPage({
         />
       }
     >
-      <ChatView key={thread.id} thread={thread} onThread={onThread} />
+      <ChatView
+        key={thread.id}
+        thread={thread}
+        onThread={onThread}
+        onHeaderHidden={setHeaderHidden}
+      />
     </Page>
   )
 }

@@ -180,6 +180,38 @@ describe('transcript', () => {
     expect(t.items[1]).toMatchObject({ approvals: undefined })
   })
 
+  it('keeps handoff cards open across turns until they are answered', () => {
+    seq = 0
+    const t = fold(
+      ev('turn_started', { id: 1, startedBy: 'user' }),
+      ev('user_action', {
+        id: 'h1',
+        title: 'Apply the CRD',
+        why: 'no access',
+        branch: '',
+        commands: ['kubectl apply -f crd.yaml', 7],
+        expected: 'created',
+      }),
+      ev('turn_ended', { id: 1, status: 'completed' }),
+    )
+    expect(t.items).toContainEqual({
+      kind: 'handoff',
+      id: 'h1',
+      title: 'Apply the CRD',
+      why: 'no access',
+      branch: undefined,
+      commands: ['kubectl apply -f crd.yaml'],
+      expected: 'created',
+    })
+    const done = reduce(
+      t,
+      ev('handoff_answered', { id: 'h1', response: 'output', text: 'ok', by: 'me' }),
+    )
+    expect(done.items.find((i) => i.kind === 'handoff')).toMatchObject({
+      answer: { response: 'output', text: 'ok', by: 'me' },
+    })
+  })
+
   it('records what a decision carried, and the mode the session reports', () => {
     seq = 0
     let t = fold(

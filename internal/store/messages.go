@@ -74,20 +74,7 @@ func (s *Store) CreateMessage(ctx context.Context, threadID int64, clientID, tex
 	)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		msg, err = scanMessage(tx.QueryRow(ctx, `
-			INSERT INTO messages (thread_id, client_id, text, created_by) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (thread_id, client_id) DO NOTHING RETURNING `+messageColumns,
-			threadID, clientID, text, createdBy))
-		if errors.Is(err, ErrNotFound) {
-			msg, err = scanMessage(tx.QueryRow(ctx,
-				`SELECT `+messageColumns+` FROM messages WHERE thread_id = $1 AND client_id = $2`, threadID, clientID))
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		e, err := appendStoreEvent(ctx, tx, threadID, EventUserMessage, msg)
-		ev = &e
+		msg, ev, err = insertMessage(ctx, tx, threadID, clientID, text, createdBy)
 		return err
 	})
 	switch pgCode(err) {
@@ -100,6 +87,25 @@ func (s *Store) CreateMessage(ctx context.Context, threadID int64, clientID, tex
 		return Message{}, nil, err
 	}
 	return msg, ev, nil
+}
+
+// insertMessage queues a message and appends its event in tx, or returns
+// the message already queued with clientID and a nil event.
+func insertMessage(ctx context.Context, tx pgx.Tx, threadID int64, clientID, text, createdBy string) (Message, *Event, error) {
+	msg, err := scanMessage(tx.QueryRow(ctx, `
+		INSERT INTO messages (thread_id, client_id, text, created_by) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (thread_id, client_id) DO NOTHING RETURNING `+messageColumns,
+		threadID, clientID, text, createdBy))
+	if errors.Is(err, ErrNotFound) {
+		msg, err = scanMessage(tx.QueryRow(ctx,
+			`SELECT `+messageColumns+` FROM messages WHERE thread_id = $1 AND client_id = $2`, threadID, clientID))
+		return msg, nil, err
+	}
+	if err != nil {
+		return msg, nil, err
+	}
+	e, err := appendStoreEvent(ctx, tx, threadID, EventUserMessage, msg)
+	return msg, &e, err
 }
 
 // MarkMessageDelivered records that agent-host handed a queued message of the

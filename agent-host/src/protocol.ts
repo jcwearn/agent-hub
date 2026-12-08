@@ -92,6 +92,20 @@ export interface PolicyDeniedFrame {
   reason: string
 }
 
+/** A handoff card: a step the agent asks the user to take. The tool that
+ * raises it returns at once; the answer arrives later as a user message. */
+export interface UserActionFrame {
+  type: 'user_action'
+  seq: number
+  id: string
+  title: string
+  why: string
+  /** The branch to run the commands on, '' for none. */
+  branch: string
+  commands: string[]
+  expected: string
+}
+
 /** The SDK session failed; agent-host exits after sending it. */
 export interface ErrorFrame {
   type: 'error'
@@ -107,6 +121,7 @@ export type UpFrame =
   | DeliveredFrame
   | PermissionRequestFrame
   | PolicyDeniedFrame
+  | UserActionFrame
   | ErrorFrame
 export type SequencedUpFrame = Extract<UpFrame, { seq: number }>
 

@@ -41,7 +41,26 @@ export type Item =
       decision?: Decision
       expired?: boolean
     }
+  | {
+      kind: 'handoff'
+      id: string
+      title: string
+      why: string
+      branch?: string
+      commands: string[]
+      expected: string
+      answer?: HandoffAnswer
+    }
   | { kind: 'notice'; key: string; text: string; error?: boolean }
+
+export type HandoffResponse = 'done' | 'output' | 'declined'
+
+/** A handoff card's answer, as the handoff_answered event records it. */
+export interface HandoffAnswer {
+  response: HandoffResponse
+  text?: string
+  by: string
+}
 
 /** A decided permission request, as the permission_decision event records it. */
 export interface Decision {
@@ -232,6 +251,35 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
       }
       setItems(t, (items) =>
         items.map((it) => (it.kind === 'permission' && it.id === p.id ? { ...it, decision } : it)),
+      )
+      break
+    }
+    case 'user_action':
+      setItems(t, (items) => [
+        ...items,
+        {
+          kind: 'handoff',
+          id: str(p.id) ?? '',
+          title: str(p.title) ?? '',
+          why: str(p.why) ?? '',
+          branch: str(p.branch) || undefined,
+          commands: Array.isArray(p.commands)
+            ? p.commands.filter((c) => typeof c === 'string')
+            : [],
+          expected: str(p.expected) ?? '',
+        },
+      ])
+      break
+    case 'handoff_answered': {
+      const response = str(p.response)
+      if (response !== 'done' && response !== 'output' && response !== 'declined') break
+      const answer: HandoffAnswer = {
+        response,
+        text: str(p.text) || undefined,
+        by: str(p.by) ?? '',
+      }
+      setItems(t, (items) =>
+        items.map((it) => (it.kind === 'handoff' && it.id === p.id ? { ...it, answer } : it)),
       )
       break
     }

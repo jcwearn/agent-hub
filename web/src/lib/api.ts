@@ -124,6 +124,20 @@ export function decidePermission(
   )
 }
 
+export interface HandoffBody {
+  response: 'done' | 'output' | 'declined'
+  text?: string
+}
+
+/** Answers a handoff card; the answer reaches the agent as a message. */
+export function answerHandoff(
+  threadId: number,
+  requestId: string,
+  body: HandoffBody,
+): Promise<void> {
+  return command('POST', `/api/threads/${threadId}/handoffs/${encodeURIComponent(requestId)}`, body)
+}
+
 export function stopSession(threadId: number): Promise<void> {
   return command('POST', `/api/threads/${threadId}/session/stop`)
 }

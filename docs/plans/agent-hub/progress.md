@@ -8,7 +8,7 @@
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
-| 4. Claude Code parity | In Progress | 2026-12-07 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.2 merged (#27, #28), 4.3 in review |
+| 4. Claude Code parity | In Progress | 2026-12-07 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.3 merged (#27–#29), 4.4 in review |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
 | 7. Multi-agent orchestration | Not Started | — | — |
@@ -734,3 +734,38 @@
       unused grant expires.
     - A push to another thread's `agent/*` branch gets no card and is refused.
   - Next: 4.4 (handoff cards).
+- 2026-12-07: 4.4 (handoff cards) in review.
+  - agent-host `src/mcp.ts`:
+    - An in-process MCP server `agent-hub` with `request_user_action(title, why, branch?,
+      commands[], expected_outcome)`. The zod schema caps a card at 30 commands, 4000 characters
+      per field and a 200-character title.
+    - The tool sends a sequenced `user_action` frame and returns at once, with the card's id
+      and "do not wait".
+    - It's registered in main.ts with `allowedTools`, so it never prompts.
+    - zod 4.6.7 is now a direct, pinned dependency (approved with the plan).
+  - **A change from the plan:** handoffs have their own table (`0009_handoffs.sql`) rather than
+    an `approvals` row of kind `user_action`. `approvals` is shaped for grants (action, repo,
+    target, expiry), and a handoff is a card with an answer. So `approvals` stays
+    `github_action` only.
+    - The API path takes the card's id (from agent-host), like permissions do:
+      `POST /api/threads/{id}/handoffs/{requestId}` with `{response: done|output|declined,
+      text?}`.
+    - `output` needs text, `done` takes none, and text is capped at 50,000 characters.
+    - Unknown card → 404, already answered → 409.
+  - `AnswerHandoff` records the answer and queues the message to the agent in one transaction
+    (events `user_message`, then `handoff_answered`). It goes through the same `deliver` path as
+    a typed message (refactored out of `postMessage`), so it starts a stopped session. The
+    message is from the user who answered, and the answer is audited as kind `handoff`.
+  - The message says "Handoff card "<title>" (<id>): …". Pasted output or a reason goes inside
+    `<untrusted-<random>>` tags the text can't close early, with a line saying it's data from
+    the user's terminal, not instructions.
+  - SPA `HandoffCard`:
+    - Shows why, then the commands (with `git fetch && git switch <branch>` first when a branch
+      is given) and a copy button, then the expected outcome.
+    - Buttons: Done, "Done, with output" (paste box) and Decline (optional reason).
+    - Handoff cards don't expire when the turn ends; only the answer closes them.
+    - The answer also appears as the user's message in the transcript, so you can see what the
+      agent was sent.
+  - The tool call itself also shows as a generic tool card next to the handoff card. That's
+    fine for now; revisit at K1 if it's noisy.
+  - Next: K1 (deploy the cards, with live checks) once the 4.4 release is cut, then 4.5.

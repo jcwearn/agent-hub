@@ -58,5 +58,15 @@
     "rule": "gh-pr-merge",
     "reason": "agent-hub policy: agents never merge pull requests."
   },
-  { "type": "error", "seq": 6, "message": "the SDK session ended" }
+  {
+    "type": "user_action",
+    "seq": 6,
+    "id": "6f1c2a9e-3b7d-4c5e-8f90-1a2b3c4d5e6f",
+    "title": "Apply the new CRD",
+    "why": "The session has no access to the cluster.",
+    "branch": "agent/crd",
+    "commands": ["kubectl apply -f crd.yaml"],
+    "expected": "customresourcedefinition created"
+  },
+  { "type": "error", "seq": 7, "message": "the SDK session ended" }
 ]

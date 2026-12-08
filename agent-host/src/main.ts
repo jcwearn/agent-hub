@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { query, type PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import { Forwarder } from './ghforward.ts'
 import { Host } from './host.ts'
+import { agentHubServer, agentHubTools, serverName } from './mcp.ts'
 import { Relay } from './relay.ts'
 
 function required(name: string): string {
@@ -57,6 +58,10 @@ const host = new Host({
     model: process.env.MODEL || undefined,
     env,
     stderr: (line) => process.stderr.write(line),
+    // agent-hub's own tools, which only raise cards: never a permission
+    // prompt for them.
+    mcpServers: { [serverName]: agentHubServer((frame) => relay.send(frame)) },
+    allowedTools: agentHubTools,
   },
   send: (frame) => relay.send(frame),
   saveSessionId: (id) => writeFileSync(sessionFile, id),

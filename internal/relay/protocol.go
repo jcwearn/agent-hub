@@ -38,6 +38,32 @@ type up struct {
 	// Approvals are the GitHub actions a permission request asks to
 	// approve, as agent-host's hook resolved them.
 	Approvals []approvalAsk `json:"approvals"`
+	// A user_action frame's card: what to do and why, the branch to do it
+	// on, the commands to run and the outcome the agent expects.
+	Why      string   `json:"why"`
+	Branch   string   `json:"branch"`
+	Commands []string `json:"commands"`
+	Expected string   `json:"expected"`
+}
+
+// Limits on a handoff card, so one cannot fill the transcript.
+const (
+	maxCardText     = 4000
+	maxCardCommands = 30
+)
+
+func (f up) validUserAction() bool {
+	if f.Seq <= 0 || f.ID == "" || len(f.ID) > 100 || f.Title == "" || len(f.Title) > 200 || f.Why == "" ||
+		len(f.Why) > maxCardText || f.Expected == "" || len(f.Expected) > maxCardText || len(f.Branch) > 255 ||
+		f.Commands == nil || len(f.Commands) > maxCardCommands {
+		return false
+	}
+	for _, c := range f.Commands {
+		if c == "" || len(c) > maxCardText {
+			return false
+		}
+	}
+	return true
 }
 
 // approvalAsk is one GitHub action a permission card asks about. Repo is
@@ -78,6 +104,8 @@ func parseUp(raw []byte) (up, error) {
 		for _, a := range f.Approvals {
 			ok = ok && a.valid()
 		}
+	case "user_action":
+		ok = f.validUserAction()
 	case "policy_denied":
 		ok = f.Seq > 0 && f.ToolName != "" && f.Rule != "" && isObject(f.Input)
 	case "error":

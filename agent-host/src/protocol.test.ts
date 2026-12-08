@@ -38,6 +38,16 @@ const exemplars: Record<UpFrame['type'], UpFrame> = {
     approvals: [],
   },
   policy_denied: { type: 'policy_denied', seq: 0, toolName: '', input: {}, rule: '', reason: '' },
+  user_action: {
+    type: 'user_action',
+    seq: 0,
+    id: '',
+    title: '',
+    why: '',
+    branch: '',
+    commands: [],
+    expected: '',
+  },
   error: { type: 'error', seq: 0, message: '' },
 }
 

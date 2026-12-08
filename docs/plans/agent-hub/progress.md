@@ -1,6 +1,6 @@
 # Progress: agent-hub
 
-## Current Status: In Progress (Phases 0–4 complete; Phase 5 not started)
+## Current Status: In Progress (Phases 0–4 complete; Phase 5 UI/UX in progress)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
@@ -9,9 +9,10 @@
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
 | 4. Claude Code parity | Complete | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance and phone re-check passed 2026-12-08; 0.25.0 deployed (k3s-cluster #1325) |
-| 5. Secret handoff | Not Started | — | — |
-| 6. Audit and mobile polish | Not Started | — | — |
-| 7. Multi-agent orchestration | Not Started | — | — |
+| 5. UI/UX | In Progress | 2026-12-08 | Planned as 5.0–5.6 (agent-hub) and K1 (k3s-cluster) |
+| 6. Secret handoff | Not Started | — | A breakdown was drafted as 5.0–5.4 in an agent-hub thread (left unapproved); renumber it to 6.x when it resumes |
+| 7. Audit and notifications | Not Started | — | — |
+| 8. Multi-agent orchestration | Not Started | — | — |
 
 ## Handoff Notes
 - 2026-12-03: Repo created (private) with the approved plan. Decisions: new repo (medic/alert-agent
@@ -1020,3 +1021,30 @@
     request.
   - **Phase 4 is complete.** Next: Phase 5 (secret handoff). Its first step is a PR-sized
     breakdown in plan.md, as Phase 4 had.
+- 2026-12-08: Phase 5 is now **UI/UX**, inserted at the owner's request after daily use found the
+  chat clunky.
+  - **Renumbered:** secret handoff is now 6, audit and notifications 7, multi-agent 8, then
+    webhooks 9, scheduled tasks 10 and the Renovate fixer 11. Dated notes above keep the numbers
+    they had when written.
+  - **Moved:** the mobile layout pass, UI screenshots and PWA manifest moved into Phase 5 from
+    the old audit phase.
+  - **Secret handoff, first agent-hub run:** an agent-hub thread drafted the secret-handoff
+    breakdown (then numbered 5.0–5.4). It researched live, asked four design questions, and
+    the owner answered them:
+    - a gate on the card, not in the proxy
+    - the merge is polled
+    - `sigs.k8s.io/yaml`
+    - a skill update in K1
+
+    Its plan card was left unapproved. When it resumes:
+    - renumber it to 6.x
+    - give PRs an explicit body, not `gh pr create --fill`, which copies commit trailers
+    - say plainly that a push without `request_secret` is caught only at PR review
+  - **Feedback behind Phase 5:**
+    - the top bar spends space on rarely changed settings
+    - questions arrive as one block
+    - nothing shows the agent is working
+    - the message box doesn't grow
+
+    The target is claude.ai's web layout.
+  - Next: 5.1 (UI preview and screenshots). Ask before adding Playwright.

@@ -19,6 +19,7 @@ import { Collapse } from '@/components/ui/collapse'
 import { Composer, type Command } from './Composer'
 import { MessageList } from './MessageList'
 import { RepoChips } from './RepoChips'
+import { FilesPanel } from './FilesPanel'
 import { SessionBar, TasksPanel } from './SessionBar'
 
 /** How close to the bottom counts as following along. */
@@ -46,6 +47,7 @@ export function ChatView({
   /** The scroll position last seen, by the user or by following along. */
   const lastTop = useRef(0)
   const [typing, setTyping] = useState(false)
+  const [filesOpen, setFilesOpen] = useState(false)
   const [scrolledDown, setScrolledDown] = useState(false)
   const headerHidden = narrow() && (typing || scrolledDown)
   useEffect(() => onHeaderHidden?.(headerHidden), [headerHidden, onHeaderHidden])
@@ -140,6 +142,7 @@ export function ChatView({
           onModel={onModel}
           onMode={onMode}
           onStop={() => stopSession(id)}
+          onFiles={() => setFilesOpen(true)}
         />
         <RepoChips threadId={id} busy={transcript.turnId !== null} errors={checkoutErrors} />
       </Collapse>
@@ -167,6 +170,12 @@ export function ChatView({
         onUpload={onUpload}
         onSend={onSend}
         onInterrupt={() => interrupt(id)}
+      />
+      <FilesPanel
+        threadId={id}
+        repos={transcript.workspace.repos}
+        open={filesOpen}
+        onOpenChange={setFilesOpen}
       />
     </div>
   )

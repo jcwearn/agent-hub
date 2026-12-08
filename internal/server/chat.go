@@ -66,6 +66,7 @@ type Agents interface {
 	SetModel(ctx context.Context, threadID int64, model string) error
 	SetMode(ctx context.Context, threadID int64, mode string) error
 	Decide(ctx context.Context, threadID int64, id string, d relay.Decision, by string) error
+	Files(ctx context.Context, threadID int64, op, path, repo string) (json.RawMessage, error)
 }
 
 // Chat is what the chat API is built on.
@@ -105,6 +106,9 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 		"POST /api/threads/{id}/session/stop":              s.stopSession,
 		"GET /api/threads/{id}/repos":                      s.threadRepos,
 		"POST /api/threads/{id}/attachments":               s.uploadAttachment,
+		"GET /api/threads/{id}/files":                      s.files(relay.FilesList),
+		"GET /api/threads/{id}/files/content":              s.files(relay.FilesRead),
+		"GET /api/threads/{id}/repos/{repo}/diff":          s.files(relay.FilesDiff),
 		"GET /api/threads/{id}/attachments/{attachmentId}": s.attachment,
 		"GET /api/threads/{id}/events":                     s.events,
 	}

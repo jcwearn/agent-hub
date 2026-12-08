@@ -3,6 +3,7 @@
 // (Recreate strategy) and the pod must outlive that.
 import {
   type DeltaFrame,
+  type FilesResultFrame,
   type DownFrame,
   type HelloFrame,
   parseDown,
@@ -29,7 +30,7 @@ export const dialWebSocket: Dial = (url, token) =>
 
 // Omit<> over a union, member by member.
 type Unsequenced<F> = F extends unknown ? Omit<F, 'seq'> : never
-export type Outgoing = Unsequenced<SequencedUpFrame> | DeltaFrame
+export type Outgoing = Unsequenced<SequencedUpFrame> | DeltaFrame | FilesResultFrame
 
 export interface RelayOptions {
   url: string
@@ -84,7 +85,7 @@ export class Relay {
   }
 
   send(frame: Outgoing): void {
-    if (frame.type === 'delta') {
+    if (frame.type === 'delta' || frame.type === 'files_result') {
       if (this.#ready) this.#socket!.send(JSON.stringify(frame))
       return
     }

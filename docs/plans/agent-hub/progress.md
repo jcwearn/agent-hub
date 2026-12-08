@@ -8,7 +8,7 @@
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
-| 4. Claude Code parity | In Progress | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.7 merged (#27–#34), mobile layout fixes (#37, deployed 0.22.0 by k3s-cluster #1322), 4.8 in review; K1 deployed 0.17.0 (k3s-cluster #1319), K2 deployed 0.21.0 (k3s-cluster #1321), live checks passed |
+| 4. Claude Code parity | In Progress | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.8 merged (#27–#34, #38), mobile layout fixes (#37, deployed 0.22.0 by k3s-cluster #1322), 4.9 in review; K1 deployed 0.17.0 (k3s-cluster #1319), K2 deployed 0.21.0 (k3s-cluster #1321), live checks passed |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
 | 7. Multi-agent orchestration | Not Started | — | — |
@@ -942,3 +942,34 @@
       each upload is capped at 10 MB.
     - Plan feedback (Keep planning) carries no files, so the attach button is hidden while a plan
       waits.
+- 2026-12-08: 4.9 file browser and diff view. No diff library: the UI colours git's unified diff
+  by line prefix.
+  - **Protocol:**
+    - One down frame, `files {id, op, path?, repo?}`, with `op` one of `fs_list`, `fs_read` or
+      `git_diff`. The plan's separate `git_status` is folded into `git_diff`, which returns the
+      branch, the changed files and the diff together.
+    - The answer is `files_result {id, result | error}`. Like `delta`, it's unsequenced and not
+      stored.
+    - `Relay.Files` waits for it, up to `Relay.FilesTimeout` (15s). It also stops when the host
+      disconnects.
+  - **API:**
+    - The routes are `GET /api/threads/{id}/files?path=`, `…/files/content?path=` and
+      `…/repos/{dir}/diff`, where `{dir}` is the repo's directory, the name the `workspace` event
+      reports.
+    - Without a live session they answer 409 ("start the session"). A host refusal is 422 with
+      its reason, a timeout is 504, and the responses are `no-store`.
+  - **agent-host (`files.ts`):**
+    - Every path is resolved with `realpath`, symlinks included, and refused unless it stays in
+      the workspace. Absolute paths and NUL bytes are refused too.
+    - `.home` and `.agent-host` are never shown.
+    - Listings stop at 1000 entries, and reads at 512 KB. A file with a NUL byte in its first
+      8 KB counts as binary, and its text isn't sent.
+    - The diff is `git diff HEAD -M` plus `--no-index` diffs of up to 50 untracked files, capped
+      at 1 MB. Git runs with `core.fsmonitor=false`, and status runs with
+      `--no-optional-locks` so it doesn't take the agent's index lock.
+  - **UI:**
+    - The session bar has a Files button, which opens a right-hand panel with two tabs.
+    - Files: a breadcrumb, a listing and a file viewer.
+    - Changes: the branch, the changed files and the coloured diff, with a picker when the
+      workspace has more than one repo.
+  - Next: K3 (deploy 4.8 and 4.9), then the Phase 4 live acceptance.

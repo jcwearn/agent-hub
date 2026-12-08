@@ -41,5 +41,7 @@
       { "id": 7, "name": "error.png", "mediaType": "image/png", "size": 48213 },
       { "id": 8, "name": "build.log", "mediaType": "text/plain", "size": 1200 }
     ]
-  }
+  },
+  { "type": "files", "id": "f1", "op": "fs_list", "path": "app" },
+  { "type": "files", "id": "f3", "op": "git_diff", "repo": "app" }
 ]

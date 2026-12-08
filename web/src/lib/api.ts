@@ -218,3 +218,47 @@ export function answerHandoff(
 export function stopSession(threadId: number): Promise<void> {
   return command('POST', `/api/threads/${threadId}/session/stop`)
 }
+
+// The live session's workspace. Without a live session these answer 409.
+
+export interface FileEntry {
+  name: string
+  type: 'dir' | 'file' | 'symlink' | 'other'
+  size: number
+}
+
+export interface Listing {
+  /** Relative to the workspace; '' is its root. */
+  path: string
+  entries: FileEntry[]
+  truncated: boolean
+}
+
+export interface FileContent {
+  path: string
+  size: number
+  /** Only the first 512 KB is sent. */
+  truncated: boolean
+  binary: boolean
+  text: string
+}
+
+export interface RepoDiff {
+  repo: string
+  branch: string
+  changes: { path: string; status: string }[]
+  diff: string
+  truncated: boolean
+}
+
+export const listFiles = (threadId: number, path: string) =>
+  request<Listing>('GET', `/api/threads/${threadId}/files?path=${encodeURIComponent(path)}`)
+
+export const readFile = (threadId: number, path: string) =>
+  request<FileContent>(
+    'GET',
+    `/api/threads/${threadId}/files/content?path=${encodeURIComponent(path)}`,
+  )
+
+export const repoDiff = (threadId: number, dir: string) =>
+  request<RepoDiff>('GET', `/api/threads/${threadId}/repos/${encodeURIComponent(dir)}/diff`)

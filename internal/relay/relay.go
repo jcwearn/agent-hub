@@ -93,6 +93,8 @@ type Relay struct {
 	// PingEvery is how often a connection is pinged. Every pong is a
 	// heartbeat, so it must be well inside the manager's silence timeout.
 	PingEvery time.Duration
+	// FilesTimeout is how long a files request waits for agent-host.
+	FilesTimeout time.Duration
 
 	mu    sync.Mutex
 	conns map[int64]*conn
@@ -100,7 +102,7 @@ type Relay struct {
 
 // New returns a Relay. heartbeat is called whenever a session is heard from.
 func New(st Store, b *broker.Broker, heartbeat func(sessionID int64)) *Relay {
-	return &Relay{store: st, broker: b, heartbeat: heartbeat, PingEvery: 30 * time.Second, conns: map[int64]*conn{}}
+	return &Relay{store: st, broker: b, heartbeat: heartbeat, PingEvery: 30 * time.Second, FilesTimeout: 15 * time.Second, conns: map[int64]*conn{}}
 }
 
 // conn is one agent-host connection. Its reader goroutine owns acked, turn
@@ -120,8 +122,13 @@ type conn struct {
 	// connection's state frames.
 	mode string
 
+	// done is closed when the connection ends.
+	done <-chan struct{}
+
 	mu          sync.Mutex
 	interrupted bool
+	// calls are the files requests waiting for agent-host's answer, by id.
+	calls map[string]chan up
 }
 
 // ServeHTTP accepts agent-host's WebSocket. It must sit behind
@@ -142,7 +149,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
-	c := &conn{r: r, ws: ws, sess: sess, cancel: cancel, acked: sess.HostAcked}
+	c := &conn{r: r, ws: ws, sess: sess, cancel: cancel, acked: sess.HostAcked, done: ctx.Done(), calls: map[string]chan up{}}
 	if err := c.serve(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("relay: connection closed", "thread", sess.ThreadID, "session", sess.ID, "err", err)
 		_ = ws.Close(websocket.StatusInternalError, "")
@@ -268,6 +275,16 @@ func (c *conn) handle(ctx context.Context, f up) error {
 	}
 	if f.Type == "hello" {
 		return errors.New("a second hello")
+	}
+	if f.Type == "files_result" {
+		c.mu.Lock()
+		ch := c.calls[f.ID]
+		delete(c.calls, f.ID)
+		c.mu.Unlock()
+		if ch != nil {
+			ch <- f
+		}
+		return nil
 	}
 	if f.Seq > c.acked {
 		var err error

@@ -32,6 +32,15 @@ export interface DeltaFrame {
   message: SDKMessage
 }
 
+/** host → controller, unsequenced and not stored: the answer to a files
+ * request, its result or why there is none. */
+export interface FilesResultFrame {
+  type: 'files_result'
+  id: string
+  result?: object | null
+  error?: string
+}
+
 /** The permission modes the hub offers. */
 export type Mode = 'default' | 'acceptEdits' | 'plan'
 
@@ -128,6 +137,7 @@ export type UpFrame =
   | HelloFrame
   | SdkFrame
   | DeltaFrame
+  | FilesResultFrame
   | StateFrame
   | DeliveredFrame
   | PermissionRequestFrame
@@ -220,8 +230,20 @@ export interface PermissionDecisionFrame {
   remember?: boolean
 }
 
+/** controller → host: a question about the workspace, outside the
+ * transcript. fs_list and fs_read take a path relative to the workspace,
+ * git_diff a repo's directory. */
+export interface FilesFrame {
+  type: 'files'
+  id: string
+  op: 'fs_list' | 'fs_read' | 'git_diff'
+  path?: string
+  repo?: string
+}
+
 export type DownFrame =
   | WelcomeFrame
+  | FilesFrame
   | AckFrame
   | UserFrame
   | CheckoutFrame
@@ -265,6 +287,14 @@ export function parseDown(raw: string): DownFrame {
         )
       case 'checkout':
         return Array.isArray(r.repos) && r.repos.every(isRepo)
+      case 'files':
+        return (
+          typeof r.id === 'string' &&
+          r.id !== '' &&
+          ['fs_list', 'fs_read', 'git_diff'].includes(r.op as string) &&
+          (r.path === undefined || typeof r.path === 'string') &&
+          (r.repo === undefined || typeof r.repo === 'string')
+        )
       case 'interrupt':
         return true
       case 'stop_task':

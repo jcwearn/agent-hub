@@ -50,6 +50,7 @@ const exemplars: Record<UpFrame['type'], UpFrame> = {
   },
   workspace: { type: 'workspace', seq: 0, repos: [], skills: [] },
   error: { type: 'error', seq: 0, message: '' },
+  files_result: { type: 'files_result', id: '', result: null, error: '' },
 }
 
 test('up fixtures match the frame types', () => {

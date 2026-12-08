@@ -77,5 +77,17 @@
     ],
     "skills": [{ "name": "app-deploy", "repo": "octo/app", "description": "Deploys the app" }]
   },
-  { "type": "error", "seq": 8, "message": "the SDK session ended" }
+  { "type": "error", "seq": 8, "message": "the SDK session ended" },
+  {
+    "type": "files_result",
+    "id": "f1",
+    "result": { "path": "app", "entries": [{ "name": "main.go", "type": "file", "size": 120 }] },
+    "error": ""
+  },
+  {
+    "type": "files_result",
+    "id": "f2",
+    "result": null,
+    "error": "app/missing: no such file or directory"
+  }
 ]

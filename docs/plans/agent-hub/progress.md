@@ -8,7 +8,7 @@
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
-| 4. Claude Code parity | In Progress | 2026-12-07 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.4 merged (#27–#30); K1 deployed 0.17.0 (k3s-cluster #1319), live checks passed |
+| 4. Claude Code parity | In Progress | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.7 merged (#27–#34); K1 deployed 0.17.0 (k3s-cluster #1319), K2 deployed 0.21.0 (k3s-cluster #1321), live checks passed |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
 | 7. Multi-agent orchestration | Not Started | — | — |
@@ -877,3 +877,21 @@
       could not be checked out. It refetches on mount and when a turn ends.
   - Next: K2 (deploy 4.5–4.7 and #31), with the 4.6 live checks and the 390px check of the
     composer list and chips.
+- 2026-12-08: #35 fixed the flaky `TestChatEndToEnd`. It failed on main in three of four runs
+  because the rig's relay pinged every 100ms and so waited only 50ms for each pong.
+- 2026-12-08: K2 deployed 0.21.0 (k3s-cluster #1321), and the live checks on a new thread passed:
+  - **Image:** the session image's first pull on a node was 11.5s (555 MB). The pod was running
+    about 15s after it was scheduled.
+  - **`@` and the restart:** `@` completed `k3s-cluster`. The message recorded the repo, which was
+    cloned with its 11 skills linked as `k3s-cluster-*`. agent-host restarted the query, and
+    without reading files the agent answered a question only the repo's CLAUDE.md covers.
+  - **Skills:** the agent could use 6 of the 11. The other five have
+    `disable-model-invocation: true`, so only the user can run them, and `/` still offers them.
+    A skill without a `description` shows none in the list.
+  - **`checkout_repo`:** the agent added `cloudflare-infra` mid-turn, recorded as `session:15`. The
+    second restart waited for the turn to end, and both repo chips appeared.
+  - **Toolchain:** every 4.5 tool ran in the pod at its pinned version (on amd64). A hello-world Go
+    module built and ran, and `pip install --user six` worked.
+  - **Still open:** the 390px check of the composer's list and the chips, on the owner's phone.
+    The test thread's temp directory under HOME is still there, which is harmless.
+  - Next: 4.8 (attachments).

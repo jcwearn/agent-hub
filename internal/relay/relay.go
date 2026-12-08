@@ -37,6 +37,8 @@ const (
 	EventPermissionDecision = "permission_decision"
 	// EventPolicyDenied is a tool call agent-host's policy refused.
 	EventPolicyDenied = "policy_denied"
+	// EventUserAction is a handoff card the agent raised.
+	EventUserAction = "user_action"
 	// EventAgentError is the SDK session failing; the pod exits after it.
 	EventAgentError = "agent_error"
 )
@@ -66,6 +68,7 @@ const (
 type Store interface {
 	SetSessionState(ctx context.Context, id int64, state string) (store.Session, error)
 	SetThreadMode(ctx context.Context, id int64, mode string) (store.Thread, error)
+	RaiseHandoff(ctx context.Context, h store.Handoff) error
 	RequestApprovals(ctx context.Context, threadID int64, requestID string, reqs []store.ApprovalRequest) error
 	DecideApprovals(ctx context.Context, threadID int64, requestID string, approve bool, by string, ttl time.Duration) ([]store.Approval, error)
 	QueuedMessages(ctx context.Context, threadID int64) ([]store.Message, error)
@@ -263,6 +266,8 @@ func (c *conn) handle(ctx context.Context, f up) error {
 			err = c.delivered(ctx, f)
 		case "permission_request":
 			err = c.permissionRequest(ctx, f)
+		case "user_action":
+			err = c.userAction(ctx, f)
 		case "policy_denied":
 			err = c.policyDenied(ctx, f)
 		case "error":
@@ -319,6 +324,21 @@ type permissionRequest struct {
 	Reason      string          `json:"reason,omitempty"`
 	Suggestions json.RawMessage `json:"suggestions,omitempty"`
 	Approvals   []approvalAsk   `json:"approvals,omitempty"`
+}
+
+// userAction records a handoff card the agent raised; the answer comes back
+// through the chat API as a message.
+func (c *conn) userAction(ctx context.Context, f up) error {
+	h := store.Handoff{
+		ThreadID: c.sess.ThreadID, RequestID: f.ID, Title: f.Title, Why: f.Why, Branch: f.Branch,
+		Commands: f.Commands, Expected: f.Expected,
+	}
+	if err := c.r.store.RaiseHandoff(ctx, h); err != nil {
+		return err
+	}
+	return c.event(ctx, f.Seq, EventUserAction, map[string]any{
+		"id": f.ID, "title": f.Title, "why": f.Why, "branch": f.Branch, "commands": f.Commands, "expected": f.Expected,
+	})
 }
 
 // permissionRequest records a card, and the GitHub actions it asks to

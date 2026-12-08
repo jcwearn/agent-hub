@@ -1,5 +1,6 @@
 import { Bot, CircleAlert } from 'lucide-react'
 import type { Item } from '@/lib/transcript'
+import { HandoffCard } from './HandoffCard'
 import { PermissionCard } from './PermissionCard'
 import { PlanCard } from './PlanCard'
 import { Prose } from './Prose'
@@ -45,6 +46,7 @@ function key(item: Item): string {
       return `${item.kind}${item.id}`
     case 'tool':
     case 'permission':
+    case 'handoff':
       return `${item.kind}${item.id}`
   }
 }
@@ -74,6 +76,8 @@ function Entry({ threadId, item }: { threadId: number; item: Item }) {
         default:
           return <PermissionCard threadId={threadId} item={item} />
       }
+    case 'handoff':
+      return <HandoffCard threadId={threadId} item={item} />
     case 'turn':
       return (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">

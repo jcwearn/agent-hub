@@ -111,7 +111,9 @@ func newChatRig(t *testing.T) *chatRig {
 	b := broker.New()
 	fs := &fakeSessions{st: st}
 	rel := relay.New(st, b, func(int64) {})
-	rel.PingEvery = 100 * time.Millisecond
+	// A ping waits PingEvery/2 for its pong, and a missed one drops the
+	// host: 50ms was too short on a busy CI runner.
+	rel.PingEvery = time.Second
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /session/ws", rel)

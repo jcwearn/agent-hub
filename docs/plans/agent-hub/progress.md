@@ -856,3 +856,24 @@
     `@repo` in a message, a repo skill used, the CLAUDE.md answer after the restart, and
     `checkout_repo` from the agent.
   - Next: 4.7 (autocomplete and repo chips).
+- 2026-12-08: 4.7 (autocomplete and repo chips) in review.
+  - **API**
+    - `GET /api/threads/{id}/repos` lists the thread's repos plus any repo it pushed an agent/
+      branch to.
+    - Each branch comes with its latest PR (number, state open/closed/merged, draft, URL), found
+      with `Client.BranchPR` (REST pulls by head, read token).
+    - PRs are cached for 30s per branch; a failed lookup is not cached and leaves the branch
+      without a PR.
+    - Store: `ThreadAgentRefs`.
+  - **SPA**
+    - `lib/mentions.ts`: the active token, completion, repo names (bare when unique), and the
+      repos a message names.
+    - Composer: `@` anywhere and `/` only at the start. Arrow keys, Enter or Tab pick, Escape
+      dismisses. Taps keep the keyboard up (mousedown is prevented).
+    - `/` offers the init's `slash_commands` plus the workspace's repo skills, by their linked
+      names.
+    - `sendMessage` sends the `@` repos the message names, so the controller checks them out.
+    - `RepoChips` under the session bar shows repo, branch and PR links, and flags a repo that
+      could not be checked out. It refetches on mount and when a turn ends.
+  - Next: K2 (deploy 4.5–4.7 and #31), with the 4.6 live checks and the 390px check of the
+    composer list and chips.

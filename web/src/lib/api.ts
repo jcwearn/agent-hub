@@ -75,9 +75,48 @@ export function renameThread(id: number, title: string): Promise<Thread> {
 // Chat. Results arrive on the thread's event stream (see events.ts), so most
 // calls return nothing.
 
-/** Queues a message. clientId makes a retry harmless. */
-export function sendMessage(threadId: number, clientId: string, text: string): Promise<void> {
-  return command('POST', `/api/threads/${threadId}/messages`, { clientId, text })
+/** Queues a message. clientId makes a retry harmless. repos are those it
+ * names (full names), checked out before the agent reads it. */
+export function sendMessage(
+  threadId: number,
+  clientId: string,
+  text: string,
+  repos: string[] = [],
+): Promise<void> {
+  return command('POST', `/api/threads/${threadId}/messages`, {
+    clientId,
+    text,
+    ...(repos.length ? { repos } : {}),
+  })
+}
+
+/** A repo the GitHub App is installed on, which a message can name. */
+export interface Repo {
+  full_name: string
+  default_branch: string
+  private: boolean
+}
+
+export function listRepos(): Promise<Repo[]> {
+  return request<Repo[]>('GET', '/api/repos')
+}
+
+export interface PullRequest {
+  number: number
+  state: 'open' | 'closed' | 'merged'
+  draft: boolean
+  url: string
+}
+
+/** One of a thread's repos, with the agent/ branches the thread created. */
+export interface ThreadRepo {
+  repo: string
+  url: string
+  branches: { name: string; pr: PullRequest | null }[]
+}
+
+export async function threadRepos(threadId: number): Promise<ThreadRepo[]> {
+  return (await request<{ repos: ThreadRepo[] }>('GET', `/api/threads/${threadId}/repos`)).repos
 }
 
 export function interrupt(threadId: number): Promise<void> {

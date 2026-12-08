@@ -31,3 +31,19 @@ func (s *Store) AgentRefOwner(ctx context.Context, repo, ref string) (threadID i
 	}
 	return threadID, err == nil, err
 }
+
+// AgentRef is a ref a thread created.
+type AgentRef struct {
+	Repo string
+	Ref  string
+}
+
+// ThreadAgentRefs returns the refs the thread created, oldest first.
+func (s *Store) ThreadAgentRefs(ctx context.Context, threadID int64) ([]AgentRef, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT repo, ref FROM agent_refs WHERE thread_id = $1 ORDER BY created_at, repo, ref`, threadID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[AgentRef])
+}

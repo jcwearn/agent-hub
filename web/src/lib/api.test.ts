@@ -72,6 +72,10 @@ describe('api', () => {
       headers: { 'Content-Type': 'application/json' },
       body: '{"clientId":"c1","text":"hi"}',
     })
+    await sendMessage(4, 'c2', 'see @app', ['octo/app'])
+    expect(fetchMock.mock.lastCall?.[1]?.body).toBe(
+      '{"clientId":"c2","text":"see @app","repos":["octo/app"]}',
+    )
     await interrupt(4)
     expect(fetchMock).toHaveBeenLastCalledWith('/api/threads/4/interrupt', {
       method: 'POST',

@@ -159,3 +159,45 @@ func (c *Client) RefSHA(ctx context.Context, repo, ref string) (string, error) {
 	}
 	return out.Object.SHA, nil
 }
+
+// PR is a pull request, as a thread's repo chips show it.
+type PR struct {
+	Number int `json:"number"`
+	// State is open, closed or merged.
+	State string `json:"state"`
+	Draft bool   `json:"draft"`
+	URL   string `json:"url"`
+}
+
+// BranchPR is the most recent pull request from branch into repo, or nil if
+// there is none.
+func (c *Client) BranchPR(ctx context.Context, repo, branch string) (*PR, error) {
+	owner, _, ok := strings.Cut(repo, "/")
+	if !ok {
+		return nil, fmt.Errorf("%q is not owner/name", repo)
+	}
+	tok, err := c.Token(ctx, []string{repo}, Read)
+	if err != nil {
+		return nil, err
+	}
+	var pulls []struct {
+		Number   int     `json:"number"`
+		State    string  `json:"state"`
+		Draft    bool    `json:"draft"`
+		HTMLURL  string  `json:"html_url"`
+		MergedAt *string `json:"merged_at"`
+	}
+	q := url.Values{"head": {owner + ":" + branch}, "state": {"all"}, "per_page": {"1"}}
+	if err := c.App.do(ctx, tok, http.MethodGet, "/repos/"+repo+"/pulls?"+q.Encode(), nil, http.StatusOK, &pulls); err != nil {
+		return nil, err
+	}
+	if len(pulls) == 0 {
+		return nil, nil
+	}
+	p := pulls[0]
+	pr := &PR{Number: p.Number, State: p.State, Draft: p.Draft, URL: p.HTMLURL}
+	if p.MergedAt != nil {
+		pr.State = "merged"
+	}
+	return pr, nil
+}

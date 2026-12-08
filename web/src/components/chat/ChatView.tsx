@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   decidePermission,
   interrupt,
+  listRepos,
   sendMessage,
   setMode,
   setModel,
@@ -11,8 +12,10 @@ import {
   type Thread,
 } from '@/lib/api'
 import { useThreadEvents } from '@/lib/events'
-import { Composer } from './Composer'
+import { mentionedRepos } from '@/lib/mentions'
+import { Composer, type Command } from './Composer'
 import { MessageList } from './MessageList'
+import { RepoChips } from './RepoChips'
 import { SessionBar, TasksPanel } from './SessionBar'
 
 /** How close to the bottom counts as following along. */
@@ -24,6 +27,32 @@ export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: T
   const { transcript, connected } = useThreadEvents(thread.id)
   const scroller = useRef<HTMLDivElement>(null)
   const following = useRef(true)
+  const [repos, setRepos] = useState<string[]>([])
+
+  // The repos a message can name. Without them @ just completes nothing.
+  useEffect(() => {
+    let live = true
+    listRepos()
+      .then((r) => live && setRepos(r.map((x) => x.full_name)))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const { slashCommands, workspace } = transcript
+  // The session's commands, and the repos' skills by the names the agent
+  // knows them by (the SDK's list names those by their frontmatter).
+  const commands = useMemo<Command[]>(() => {
+    const byName = new Map<string, Command>()
+    for (const s of workspace.skills)
+      byName.set(s.name, { name: s.name, description: s.description })
+    for (const c of slashCommands) if (!byName.has(c)) byName.set(c, { name: c })
+    return [...byName.values()]
+  }, [slashCommands, workspace.skills])
+  const checkoutErrors = Object.fromEntries(
+    workspace.repos.filter((r) => r.error).map((r) => [r.repo, r.error]),
+  )
 
   // Stay at the bottom while new output arrives, unless the user scrolled up.
   useLayoutEffect(() => {
@@ -53,9 +82,9 @@ export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: T
     async (text: string) => {
       following.current = true
       if (openPlanId) await decidePermission(id, openPlanId, { allow: false, message: text })
-      else await sendMessage(id, crypto.randomUUID(), text)
+      else await sendMessage(id, crypto.randomUUID(), text, mentionedRepos(text, repos))
     },
-    [id, openPlanId],
+    [id, openPlanId, repos],
   )
   const onModel = useCallback(
     async (model: string) => onThread(await setModel(id, model || null)),
@@ -78,6 +107,7 @@ export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: T
         onMode={onMode}
         onStop={() => stopSession(id)}
       />
+      <RepoChips threadId={id} busy={transcript.turnId !== null} errors={checkoutErrors} />
       {!connected && transcript.lastSeq > 0 && (
         <p className="border-b bg-muted/40 px-3 py-1 text-xs text-muted-foreground md:px-6">
           Reconnecting…
@@ -96,6 +126,8 @@ export function ChatView({ thread, onThread }: { thread: Thread; onThread: (t: T
       <Composer
         busy={transcript.turnId !== null}
         planOpen={openPlanId !== null}
+        repos={repos}
+        commands={commands}
         onSend={onSend}
         onInterrupt={() => interrupt(id)}
       />

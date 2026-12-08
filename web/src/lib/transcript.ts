@@ -91,6 +91,21 @@ export interface RateLimit {
   resetsAt?: number
 }
 
+/** A skill linked from one of the thread's repos. */
+export interface RepoSkill {
+  /** What the agent calls it: the repo's directory, a dash, the skill's. */
+  name: string
+  repo: string
+  description: string
+}
+
+/** One of the thread's repos as agent-host checked it out. */
+export interface WorkspaceRepo {
+  repo: string
+  dir: string
+  error: string
+}
+
 export interface Transcript {
   /** The last stored event folded in; the stream resumes after it. */
   lastSeq: number
@@ -105,6 +120,10 @@ export interface Transcript {
   turnId: number | null
   tasks: Task[]
   rateLimits: Record<string, RateLimit>
+  /** The session's slash commands, from its last init. */
+  slashCommands: string[]
+  /** The workspace as last reported: the thread's repos and their skills. */
+  workspace: { repos: WorkspaceRepo[]; skills: RepoSkill[] }
 }
 
 export const emptyTranscript: Transcript = {
@@ -116,6 +135,8 @@ export const emptyTranscript: Transcript = {
   turnId: null,
   tasks: [],
   rateLimits: {},
+  slashCommands: [],
+  workspace: { repos: [], skills: [] },
 }
 
 export type Action = { type: 'event'; event: StoredEvent } | { type: 'delta'; message: unknown }
@@ -283,6 +304,22 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
       )
       break
     }
+    case 'workspace': {
+      const list = (v: unknown) => (Array.isArray(v) ? v.map(obj) : [])
+      t.workspace = {
+        repos: list(p.repos).map((r) => ({
+          repo: str(r.repo) ?? '',
+          dir: str(r.dir) ?? '',
+          error: str(r.error) ?? '',
+        })),
+        skills: list(p.skills).map((s) => ({
+          name: str(s.name) ?? '',
+          repo: str(s.repo) ?? '',
+          description: str(s.description) ?? '',
+        })),
+      }
+      break
+    }
     case 'policy_denied': {
       const command = str(obj(p.input).command)
       setItems(t, (items) => [
@@ -386,6 +423,9 @@ function sdk(t: Transcript, seq: number, m: Obj) {
     case 'system':
       if ((m.subtype === 'init' || m.subtype === 'status') && str(m.permissionMode)) {
         t.mode = str(m.permissionMode)!
+      }
+      if (m.subtype === 'init' && Array.isArray(m.slash_commands)) {
+        t.slashCommands = m.slash_commands.filter((c): c is string => typeof c === 'string')
       }
       if (m.subtype === 'background_tasks_changed' && Array.isArray(m.tasks)) {
         const described = new Map<string, string>()

@@ -34,6 +34,13 @@ type ChatStore interface {
 		compose func(store.Handoff) string) (store.Handoff, store.Message, []store.Event, error)
 	Audit(ctx context.Context, e store.AuditEvent) (store.AuditEvent, error)
 	AddThreadRepos(ctx context.Context, threadID int64, repos []string, by string) ([]string, error)
+	ThreadRepos(ctx context.Context, threadID int64) ([]string, error)
+	ThreadAgentRefs(ctx context.Context, threadID int64) ([]store.AgentRef, error)
+}
+
+// PRs finds the pull request from a branch.
+type PRs interface {
+	BranchPR(ctx context.Context, repo, branch string) (*github.PR, error)
 }
 
 // Repos is the registry of repos agents may work in.
@@ -65,8 +72,11 @@ type Chat struct {
 	Sessions Sessions
 	Agents   Agents
 	Broker   *broker.Broker
-	// Repos is nil without a GitHub App: then no repo can be checked out.
+	// Repos and PRs are nil without a GitHub App: then no repo can be
+	// checked out, and branches show no pull requests.
 	Repos Repos
+	PRs   PRs
+	prs   prCache
 	// PingEvery is how often an idle event stream gets a comment line, to
 	// keep proxies from closing it. Zero means 20 seconds.
 	PingEvery time.Duration
@@ -91,6 +101,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 		"POST /api/threads/{id}/permissions/{requestId}": s.decide,
 		"POST /api/threads/{id}/handoffs/{requestId}":    s.answerHandoff,
 		"POST /api/threads/{id}/session/stop":            s.stopSession,
+		"GET /api/threads/{id}/repos":                    s.threadRepos,
 		"GET /api/threads/{id}/events":                   s.events,
 	}
 	for pattern, h := range routes {

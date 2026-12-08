@@ -40,6 +40,17 @@ func TestAgentRefs(t *testing.T) {
 	if err := s.RecordAgentRef(ctx, "octo/app", "refs/heads/agent/y", 999999); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown thread: err = %v, want ErrNotFound", err)
 	}
+
+	if err := s.RecordAgentRef(ctx, "octo/infra", "refs/heads/agent/z", b.ID); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := s.ThreadAgentRefs(ctx, b.ID)
+	if err != nil || len(refs) != 2 || refs[0] != (AgentRef{Repo: "octo/app", Ref: "refs/heads/agent/x"}) || refs[1].Repo != "octo/infra" {
+		t.Errorf("thread refs = %+v, %v", refs, err)
+	}
+	if refs, _ := s.ThreadAgentRefs(ctx, a.ID); len(refs) != 0 {
+		t.Errorf("a's refs (all moved) = %+v", refs)
+	}
 }
 
 func TestAuditForThread(t *testing.T) {

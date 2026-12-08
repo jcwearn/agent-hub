@@ -868,3 +868,83 @@ func TestRepos(t *testing.T) {
 		t.Errorf("no registry = %d", code)
 	}
 }
+
+type fakePRs struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (f *fakePRs) BranchPR(_ context.Context, repo, branch string) (*github.PR, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	switch branch {
+	case "agent/fix":
+		return &github.PR{Number: 7, State: "open", Draft: true, URL: "https://github.com/" + repo + "/pull/7"}, nil
+	case "agent/broken":
+		return nil, errors.New("GitHub is down")
+	}
+	return nil, nil
+}
+
+func TestThreadRepos(t *testing.T) {
+	r := newChatRig(t)
+	ctx := t.Context()
+	prs := &fakePRs{}
+	r.chat.PRs = prs
+
+	get := func() []threadRepo {
+		t.Helper()
+		code, body := r.call(t, http.MethodGet, "/repos", "")
+		if code != http.StatusOK {
+			t.Fatalf("GET repos = %d %s", code, body)
+		}
+		var out struct{ Repos []threadRepo }
+		if err := json.Unmarshal([]byte(body), &out); err != nil || out.Repos == nil {
+			t.Fatalf("body %s: %v", body, err)
+		}
+		return out.Repos
+	}
+	if repos := get(); len(repos) != 0 {
+		t.Errorf("no repos = %+v", repos)
+	}
+
+	if _, err := r.st.AddThreadRepos(ctx, r.thread.ID, []string{"octo/App"}, "me"); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []struct{ repo, ref string }{
+		{"octo/app", "refs/heads/agent/fix"},
+		{"octo/app", "refs/heads/agent/new"},
+		{"octo/infra", "refs/heads/agent/broken"},
+	} {
+		if err := r.st.RecordAgentRef(ctx, ref.repo, ref.ref, r.thread.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repos := get()
+	if len(repos) != 2 {
+		t.Fatalf("repos = %+v", repos)
+	}
+	app, infra := repos[0], repos[1]
+	if app.Repo != "octo/App" || app.URL != "https://github.com/octo/App" || len(app.Branches) != 2 {
+		t.Errorf("app = %+v", app)
+	}
+	if b := app.Branches[0]; b.Name != "agent/fix" || b.PR == nil || b.PR.Number != 7 || !b.PR.Draft {
+		t.Errorf("agent/fix = %+v", b)
+	}
+	if b := app.Branches[1]; b.Name != "agent/new" || b.PR != nil {
+		t.Errorf("agent/new = %+v", b)
+	}
+	// Pushed to without being named; spelled as the registry spells it; a
+	// failed lookup leaves the branch without a PR.
+	if infra.Repo != "octo/infra" || len(infra.Branches) != 1 || infra.Branches[0].PR != nil {
+		t.Errorf("infra = %+v", infra)
+	}
+
+	// Within the TTL only the failed lookup is asked again.
+	calls := prs.calls
+	get()
+	if prs.calls != calls+1 {
+		t.Errorf("second GET made %d lookups, want 1", prs.calls-calls)
+	}
+}

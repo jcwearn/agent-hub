@@ -108,3 +108,31 @@ func TestRefSHA(t *testing.T) {
 		t.Error("short ref name: no error")
 	}
 }
+
+func TestBranchPR(t *testing.T) {
+	c, _ := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/repos/octo/Repo-0/pulls" || q.Get("state") != "all" {
+			http.NotFound(w, r)
+			return
+		}
+		switch q.Get("head") {
+		case "octo:agent/open":
+			_, _ = w.Write([]byte(`[{"number":3,"state":"open","draft":true,"html_url":"https://github.com/octo/Repo-0/pull/3","merged_at":null}]`))
+		case "octo:agent/a#b":
+			_, _ = w.Write([]byte(`[{"number":4,"state":"closed","draft":false,"html_url":"u4","merged_at":"2026-12-01T00:00:00Z"}]`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	})
+	pr, err := c.BranchPR(t.Context(), "octo/Repo-0", "agent/open")
+	if err != nil || pr == nil || *pr != (PR{Number: 3, State: "open", Draft: true, URL: "https://github.com/octo/Repo-0/pull/3"}) {
+		t.Errorf("open = %+v, %v", pr, err)
+	}
+	if pr, err := c.BranchPR(t.Context(), "octo/Repo-0", "agent/a#b"); err != nil || pr == nil || pr.State != "merged" {
+		t.Errorf("merged = %+v, %v", pr, err)
+	}
+	if pr, err := c.BranchPR(t.Context(), "octo/Repo-0", "agent/none"); err != nil || pr != nil {
+		t.Errorf("none = %+v, %v", pr, err)
+	}
+}

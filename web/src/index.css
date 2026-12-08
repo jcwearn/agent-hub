@@ -90,6 +90,14 @@
   body {
     @apply bg-background text-foreground;
   }
+  /* Native radios and checkboxes in the theme's colours, dark ones too. */
+  .dark {
+    color-scheme: dark;
+  }
+  input[type='radio'],
+  input[type='checkbox'] {
+    accent-color: var(--primary);
+  }
 }
 
 /* Model output. Tailwind resets every element, so markdown needs its own

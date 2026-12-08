@@ -1,6 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { ChevronDown, Ellipsis, FolderTree, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Tooltip } from '@/components/ui/tooltip'
 import type { Mode } from '@/lib/api'
 import type { RateLimit, SessionState, Task } from '@/lib/transcript'
 
@@ -57,100 +65,59 @@ export function SessionHeader({
 
   return (
     <div className="ml-auto flex shrink-0 items-center gap-1 text-xs">
-      <span
-        className="flex items-center gap-2 px-2"
-        title={reason ? `${s.label}: ${reason}` : s.label}
-      >
-        <span className={`size-2 rounded-full ${s.dot}`} aria-hidden />
-        {/* On a phone the dot alone; its title and the label name the state. */}
-        <span className="sr-only md:not-sr-only">{s.label}</span>
-      </span>
+      <Tooltip label={reason ? `${s.label}: ${reason}` : s.label}>
+        <span className="flex items-center gap-2 px-2" tabIndex={0}>
+          <span className={`size-2 rounded-full ${s.dot}`} aria-hidden />
+          {/* On a phone the dot alone; the hidden label still names the state. */}
+          <span className="sr-only md:not-sr-only">{s.label}</span>
+        </span>
+      </Tooltip>
       {onFiles && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-10 md:size-9"
-          aria-label="Files"
-          title="Files and changes"
-          onClick={onFiles}
-        >
-          <FolderTree />
-        </Button>
-      )}
-      <MoreMenu>
-        {live && (
-          <button
-            type="button"
-            role="menuitem"
-            className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-sm hover:bg-accent"
-            onClick={async () => {
-              setError(null)
-              try {
-                await onStop()
-              } catch (err) {
-                setError(err instanceof Error ? err.message : String(err))
-              }
-            }}
+        <Tooltip label="Files and changes">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-10 md:size-9"
+            aria-label="Files"
+            onClick={onFiles}
           >
-            <Square className="size-4" aria-hidden />
-            Stop session
-          </button>
-        )}
-        <Usage rateLimits={rateLimits} />
-        {!live && Object.keys(rateLimits).length === 0 && (
-          <p className="px-2 py-2 text-sm text-muted-foreground">No session running.</p>
-        )}
-      </MoreMenu>
+            <FolderTree />
+          </Button>
+        </Tooltip>
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon" className="size-10 md:size-9" aria-label="More">
+            <Ellipsis />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-64">
+          {live && (
+            <DropdownMenuItem
+              onSelect={async () => {
+                setError(null)
+                try {
+                  await onStop()
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err))
+                }
+              }}
+            >
+              <Square aria-hidden />
+              Stop session
+            </DropdownMenuItem>
+          )}
+          {live && Object.keys(rateLimits).length > 0 && <DropdownMenuSeparator />}
+          <Usage rateLimits={rateLimits} />
+          {!live && Object.keys(rateLimits).length === 0 && (
+            <p className="px-2 py-2 text-sm text-muted-foreground">No session running.</p>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
       {error && (
         <span role="alert" className="text-destructive">
           {error}
         </span>
-      )}
-    </div>
-  )
-}
-
-/** A "⋯" button opening a small menu, closed by a pick, a click outside or
- * Escape. */
-function MoreMenu({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const away = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const esc = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && setOpen(false)
-    document.addEventListener('pointerdown', away)
-    document.addEventListener('keydown', esc)
-    return () => {
-      document.removeEventListener('pointerdown', away)
-      document.removeEventListener('keydown', esc)
-    }
-  }, [open])
-  return (
-    <div ref={ref} className="relative">
-      <Button
-        variant="ghost"
-        size="icon"
-        className="size-10 md:size-9"
-        aria-label="More"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <Ellipsis />
-      </Button>
-      {open && (
-        <div
-          role="menu"
-          className="absolute top-full right-0 z-20 mt-1 w-64 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
-          onClick={(e) => {
-            if ((e.target as HTMLElement).closest('[role=menuitem]')) setOpen(false)
-          }}
-        >
-          {children}
-        </div>
       )}
     </div>
   )

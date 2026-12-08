@@ -184,3 +184,27 @@ describe('Composer autocomplete', () => {
     expect(onSend).toHaveBeenCalledWith('mail @k3s')
   })
 })
+
+describe('Composer focus', () => {
+  it('says when the box gains and loses focus (the keyboard on a phone)', async () => {
+    const onFocusChange = vi.fn()
+    render(
+      <Composer
+        busy={false}
+        repos={['octo/app']}
+        onFocusChange={onFocusChange}
+        onSend={vi.fn()}
+        onInterrupt={vi.fn()}
+      />,
+    )
+    const box = screen.getByRole('textbox', { name: 'Message' })
+    await userEvent.click(box)
+    expect(onFocusChange).toHaveBeenLastCalledWith(true)
+    // Tapping a suggestion keeps the focus.
+    await userEvent.type(box, '@ap')
+    await userEvent.click(screen.getByRole('option', { name: /app/ }))
+    expect(onFocusChange).toHaveBeenLastCalledWith(true)
+    await userEvent.tab()
+    expect(onFocusChange).toHaveBeenLastCalledWith(false)
+  })
+})

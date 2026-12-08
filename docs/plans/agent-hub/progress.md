@@ -895,3 +895,17 @@
   - **Still open:** the 390px check of the composer's list and the chips, on the owner's phone.
     The test thread's temp directory under HOME is still there, which is harmless.
   - Next: 4.8 (attachments).
+- 2026-12-08: Mobile layout fixes from the owner's K2 phone check, before 4.8 (owner's call).
+  - **Two scroll areas:**
+    - The page's `<main>` scrolled around the chat's own scroller, so there were two nested
+      scroll areas. A thread's page no longer scrolls.
+    - The app is now pinned (`position: fixed`) and sized to the visual viewport
+      (`useVisualViewport`), so iOS has no page to scroll when the keyboard opens. Pinch-zoom
+      is left alone.
+    - The chat scroller uses `overscroll-behavior: contain`.
+  - **Header:**
+    - The session bar fits one line on a phone. Stop is icon-only there (still named
+      "Stop session"), and the usage bars are hidden below `md`.
+    - On a phone, the title, session bar and chips fold away (animated, `inert`) while the
+      message box has focus. They also fold away scrolling down through the chat, and come back
+      scrolling up or near the top. Following new output doesn't count as scrolling down.

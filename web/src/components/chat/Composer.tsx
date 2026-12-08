@@ -32,6 +32,7 @@ export function Composer({
   planOpen = false,
   repos = [],
   commands = [],
+  onFocusChange,
   onSend,
   onInterrupt,
 }: {
@@ -42,6 +43,8 @@ export function Composer({
   /** Repos a message can name, by full name. */
   repos?: string[]
   commands?: Command[]
+  /** The box gained or lost focus: on a phone, the keyboard is up. */
+  onFocusChange?: (focused: boolean) => void
   onSend: (text: string) => Promise<void>
   onInterrupt: () => Promise<void>
 }) {
@@ -196,6 +199,8 @@ export function Composer({
             setActive(0)
           }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onFocus={() => onFocusChange?.(true)}
+          onBlur={() => onFocusChange?.(false)}
           onKeyDown={onKeyDown}
         />
       </div>

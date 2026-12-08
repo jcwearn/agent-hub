@@ -336,4 +336,31 @@ describe('transcript', () => {
     const t = fold(ev('sdk', { type: 'user', truncated: true, bytes: 5_000_000 }))
     expect(t.items[0]).toMatchObject({ kind: 'notice' })
   })
+
+  it('keeps the slash commands from init and the workspace as last reported', () => {
+    seq = 0
+    const t = fold(
+      ev('sdk', {
+        type: 'system',
+        subtype: 'init',
+        permissionMode: 'default',
+        slash_commands: ['compact', 'review', 7],
+      }),
+      ev('workspace', {
+        repos: [{ repo: 'octo/app', dir: 'app', error: '' }],
+        skills: [{ name: 'app-deploy', repo: 'octo/app', description: 'Deploys' }],
+      }),
+      ev('workspace', {
+        repos: [
+          { repo: 'octo/app', dir: 'app', error: '' },
+          { repo: 'octo/gone', dir: '', error: 'clone failed' },
+        ],
+        skills: [],
+      }),
+    )
+    expect(t.slashCommands).toEqual(['compact', 'review'])
+    expect(t.workspace.repos.map((r) => r.error)).toEqual(['', 'clone failed'])
+    expect(t.workspace.skills).toEqual([])
+    expect(t.items).toEqual([])
+  })
 })

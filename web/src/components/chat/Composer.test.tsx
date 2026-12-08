@@ -112,3 +112,75 @@ describe('MessageList', () => {
     expect(screen.getByText('The agent started this turn on its own.')).toBeTruthy()
   })
 })
+
+describe('Composer autocomplete', () => {
+  const repos = ['octo/k3s-cluster', 'octo/alert-agent', 'octo/agent-hub', 'other/agent-hub']
+  const commands = [
+    { name: 'compact', description: 'Clear history, keep a summary' },
+    { name: 'k3s-cluster-render', description: 'Render the manifests' },
+  ]
+
+  it('completes a repo after @ from the keyboard', async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    render(
+      <Composer
+        busy={false}
+        repos={repos}
+        commands={commands}
+        onSend={onSend}
+        onInterrupt={vi.fn()}
+      />,
+    )
+    const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
+    await userEvent.type(box, 'fix @age')
+    const list = screen.getByRole('listbox', { name: 'Repos' })
+    const options = screen.getAllByRole('option')
+    // A name two owners share is offered as owner/name.
+    expect(options.map((o) => o.textContent)).toEqual([
+      '@octo/agent-hubocto/agent-hub',
+      '@other/agent-hubother/agent-hub',
+      '@alert-agentocto/alert-agent',
+    ])
+    expect(list).toBeTruthy()
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+    expect(box.value).toBe('fix @alert-agent ')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(onSend).not.toHaveBeenCalled()
+    await userEvent.type(box, 'now{Enter}')
+    expect(onSend).toHaveBeenCalledWith('fix @alert-agent now')
+  })
+
+  it('completes a command at the start by tapping, and not mid-message', async () => {
+    render(
+      <Composer
+        busy={false}
+        repos={repos}
+        commands={commands}
+        onSend={vi.fn()}
+        onInterrupt={vi.fn()}
+      />,
+    )
+    const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
+    await userEvent.type(box, '/k3s')
+    expect(screen.getByRole('listbox', { name: 'Commands' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('option', { name: /k3s-cluster-render/ }))
+    expect(box.value).toBe('/k3s-cluster-render ')
+    expect(document.activeElement).toBe(box)
+
+    await userEvent.clear(box)
+    await userEvent.type(box, 'please /comp')
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('closes on Escape and lets Enter send', async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    render(<Composer busy={false} repos={repos} onSend={onSend} onInterrupt={vi.fn()} />)
+    const box = screen.getByRole('textbox', { name: 'Message' })
+    await userEvent.type(box, 'mail @k3s')
+    expect(screen.getByRole('listbox')).toBeTruthy()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    await userEvent.keyboard('{Enter}')
+    expect(onSend).toHaveBeenCalledWith('mail @k3s')
+  })
+})

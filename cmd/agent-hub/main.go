@@ -177,7 +177,7 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 	}
 	chat := &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b}
 	if gh != nil {
-		chat.Repos = gh.Registry
+		chat.Repos, chat.PRs = gh.Registry, gh
 	}
 	return chat, sessions.Authenticate(st, mgr.Heartbeat, mux), nil
 }

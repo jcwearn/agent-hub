@@ -1,6 +1,6 @@
 # Progress: agent-hub
 
-## Current Status: In Progress (Phases 0–5 complete; next Phase 6 secret handoff)
+## Current Status: In Progress (Phases 0–5 complete; Phase 6 secret handoff in progress)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
@@ -10,7 +10,7 @@
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
 | 4. Claude Code parity | Complete | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance and phone re-check passed 2026-12-08; 0.25.0 deployed (k3s-cluster #1325) |
 | 5. UI/UX | Complete | 2026-12-08 | 5.0–5.6 (#42–#48, 0.31.0) and the polish pass 5.7–5.10 (#49–#53, 0.35.0), deployed via k3s-cluster #1326 and #1327 |
-| 6. Secret handoff | Not Started | — | A breakdown was drafted as 5.0–5.4 in an agent-hub thread (left unapproved); renumber it to 6.x when it resumes |
+| 6. Secret handoff | In Progress | 2026-12-08 | Planned as 6.0–6.4 (agent-hub) and K1 (k3s-cluster), from thread 20's draft |
 | 7. Audit and notifications | Not Started | — | — |
 | 8. Multi-agent orchestration | Not Started | — | — |
 
@@ -1134,3 +1134,8 @@
   - Dropped from the punch list: "Rename" in the ⋯ menu, since tapping the title does the
     same. Kept native selects for model and mode, so phones show their own picker.
   - Next: Phase 6, secret handoff. Renumber thread 20's plan to 6.x.
+- 2026-12-08: Phase 6 (secret handoff) broken into 6.0–6.4 and K1 in plan.md, from thread 20's
+  plan (written as Phase 5 before UI/UX took that number). Also reworded: the capability row
+  (the gate is on the card, not the push), tier 3 (both stores, polled merge signal, and that an
+  ExternalSecret pushed without `request_secret` is caught only at PR review), and the data model
+  (`secret_requests` replaces approvals kind `secret`). Next: 6.1.

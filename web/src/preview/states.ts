@@ -1,0 +1,283 @@
+// Named UI states for the preview and its screenshots, each a thread's event
+// log as the controller would replay it. The data is made up: this repo is
+// public, so no real thread is copied here.
+import type { Mode, ThreadRepo } from '@/lib/api'
+
+export interface PreviewState {
+  name: string
+  description: string
+  title: string
+  model?: string
+  mode?: Mode
+  events: { kind: string; payload: unknown }[]
+  /** Text deltas still streaming after the events. */
+  streaming?: string[]
+  repos?: ThreadRepo[]
+}
+
+type Ev = PreviewState['events'][number]
+
+const user = (id: number, text: string): Ev[] => [
+  { kind: 'user_message', payload: { id, text, createdBy: 'you@example.com', state: 'delivered' } },
+]
+const turn = (id: number): Ev => ({ kind: 'turn_started', payload: { id, startedBy: 'user' } })
+const ended = (id: number): Ev => ({ kind: 'turn_ended', payload: { id, status: 'completed' } })
+const running = (mode = 'acceptEdits'): Ev => ({
+  kind: 'agent_state',
+  payload: { turn: 'running', mode, tasks: [] },
+})
+const idle = (mode = 'acceptEdits'): Ev => ({
+  kind: 'agent_state',
+  payload: { turn: 'idle', mode, tasks: [] },
+})
+const say = (text: string): Ev => ({
+  kind: 'sdk',
+  payload: { type: 'assistant', message: { content: [{ type: 'text', text }] } },
+})
+const tool = (id: string, name: string, input: Record<string, unknown>): Ev => ({
+  kind: 'sdk',
+  payload: { type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } },
+})
+const result = (id: string, content: string, isError = false): Ev => ({
+  kind: 'sdk',
+  payload: {
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] },
+  },
+})
+const ask = (id: string, toolName: string, input: Record<string, unknown>, extra = {}): Ev => ({
+  kind: 'permission_request',
+  payload: { id, toolName, input, ...extra },
+})
+const usage: Ev = {
+  kind: 'sdk',
+  payload: {
+    type: 'rate_limit_event',
+    rate_limit_info: { rateLimitType: 'five_hour', status: 'allowed', utilization: 0.34 },
+  },
+}
+
+const REPOS: ThreadRepo[] = [
+  {
+    repo: 'example/app',
+    url: 'https://github.com/example/app',
+    branches: [
+      {
+        name: 'agent/t1-retry',
+        pr: {
+          number: 42,
+          state: 'open',
+          draft: true,
+          url: 'https://github.com/example/app/pull/42',
+        },
+      },
+    ],
+  },
+]
+
+const workspace: Ev = {
+  kind: 'workspace',
+  payload: {
+    repos: [{ repo: 'example/app', dir: 'app', error: '' }],
+    skills: [{ name: 'deploy', repo: 'example/app', description: 'Deploy the app' }],
+  },
+}
+
+/** A finished exchange: a request, some tool work, and an answer. */
+const conversation: Ev[] = [
+  { kind: 'session', payload: { state: 'starting' } },
+  workspace,
+  ...user(
+    1,
+    '@example/app the HTTP client gives up after the first failure. Add retries with backoff.',
+  ),
+  turn(1),
+  running(),
+  usage,
+  say("I'll look at how the client sends requests first."),
+  tool('t1', 'Grep', { pattern: 'client.Do', path: 'app' }),
+  result('t1', 'app/internal/client/retry.go:14:\t\tresp, err := client.Do(req)'),
+  tool('t2', 'Read', { file_path: '/workspace/app/internal/client/retry.go' }),
+  result('t2', 'package client\n\nfunc Do(ctx context.Context, req *http.Request) ...'),
+  tool('t3', 'Edit', {
+    file_path: '/workspace/app/internal/client/retry.go',
+    old_string: 'for i := 0; i < 3; i++ {',
+    new_string:
+      'for i := 0; i < maxAttempts; i++ {\n\t\tif i > 0 {\n\t\t\ttime.Sleep(backoff(i))\n\t\t}',
+  }),
+  result('t3', 'The file was updated.'),
+  tool('t4', 'Bash', { command: 'cd /workspace/app && go test ./internal/client/...' }),
+  result('t4', 'ok  \texample/app/internal/client\t0.412s'),
+  say(
+    [
+      'Retries now back off exponentially, up to `maxAttempts` (default 4):',
+      '',
+      '| Attempt | Wait |',
+      '|---|---|',
+      '| 2 | 200 ms |',
+      '| 3 | 400 ms |',
+      '| 4 | 800 ms |',
+      '',
+      'The tests pass. I opened **draft PR #42** with the change.',
+    ].join('\n'),
+  ),
+  ended(1),
+  idle(),
+]
+
+const plan = [
+  '# Plan: retries with backoff',
+  '',
+  '## Context',
+  'The HTTP client gives up after the first failure, so a single dropped connection fails a whole sync.',
+  '',
+  '## Steps',
+  ...Array.from(
+    { length: 12 },
+    (_, i) =>
+      `${i + 1}. Step ${i + 1}: change the part of the client that handles case ${i + 1}, with a test.`,
+  ),
+  '',
+  '## Verification',
+  '- `go test ./...`',
+  '- A local run against a flaky test server.',
+].join('\n')
+
+export const states: PreviewState[] = [
+  {
+    name: 'empty',
+    description: 'A new thread with no messages',
+    title: 'New thread',
+    events: [],
+  },
+  {
+    name: 'conversation',
+    description: 'A finished exchange with tool calls, a table and a PR chip',
+    title: 'HTTP client retries',
+    model: 'claude-opus-5-5',
+    events: conversation,
+    repos: REPOS,
+  },
+  {
+    name: 'working',
+    description: 'A turn in progress: a tool running and text streaming',
+    title: 'HTTP client retries',
+    events: [
+      ...conversation.slice(0, 11),
+      tool('t3', 'Bash', { command: 'cd /workspace/app && go test -race ./...' }),
+    ],
+    streaming: ['Running the full test suite with the race detector'],
+    repos: REPOS,
+  },
+  {
+    name: 'questions',
+    description: 'AskUserQuestion with three questions',
+    title: 'HTTP client retries',
+    events: [
+      ...conversation.slice(0, 7),
+      ask('q1', 'AskUserQuestion', {
+        questions: [
+          {
+            header: 'Attempts',
+            question: 'How many attempts should a request get before it fails?',
+            options: [
+              {
+                label: '4 (Recommended)',
+                description: 'About 1.4 s of waiting in the worst case.',
+              },
+              { label: '3', description: 'Fails faster, but rides out fewer blips.' },
+              { label: '6', description: 'Rides out longer outages; about 6 s worst case.' },
+            ],
+          },
+          {
+            header: 'Methods',
+            question: 'Which requests may be retried?',
+            multiSelect: true,
+            options: [
+              { label: 'GET and HEAD', description: 'Always safe to repeat.' },
+              { label: 'PUT and DELETE', description: 'Idempotent by contract.' },
+              { label: 'POST with an idempotency key' },
+            ],
+          },
+          {
+            header: 'Jitter',
+            question: 'Should the backoff add random jitter?',
+            options: [
+              {
+                label: 'Yes, full jitter (Recommended)',
+                description: 'Spreads out retries from many clients.',
+              },
+              { label: 'No', description: 'Predictable waits, easier to test.' },
+            ],
+          },
+        ],
+      }),
+    ],
+  },
+  {
+    name: 'plan',
+    description: 'A long plan waiting for approval in plan mode',
+    title: 'HTTP client retries',
+    mode: 'plan',
+    events: [
+      ...conversation.slice(0, 7).map((e) => (e.kind === 'agent_state' ? running('plan') : e)),
+      ask('p1', 'ExitPlanMode', { plan }),
+    ],
+  },
+  {
+    name: 'permission',
+    description: 'A Bash command waiting for permission',
+    title: 'HTTP client retries',
+    mode: 'default',
+    events: [
+      ...conversation.slice(0, 7).map((e) => (e.kind === 'agent_state' ? running('default') : e)),
+      ask(
+        'b1',
+        'Bash',
+        { command: 'cd /workspace/app && go test ./...', description: 'Run the test suite' },
+        {
+          suggestions: [
+            {
+              type: 'addRules',
+              behavior: 'allow',
+              rules: [{ toolName: 'Bash', ruleContent: 'go test:*' }],
+              destination: 'session',
+            },
+          ],
+        },
+      ),
+    ],
+  },
+  {
+    name: 'handoff',
+    description: 'A handoff card asking you to run commands',
+    title: 'HTTP client retries',
+    events: [
+      ...conversation.slice(0, 7),
+      {
+        kind: 'user_action',
+        payload: {
+          id: 'h1',
+          title: 'Check the staging pods',
+          why: "I can't reach the cluster from this session.",
+          branch: 'agent/t1-retry',
+          commands: ['kubectl -n app get pods', 'kubectl -n app logs deploy/app --tail=50'],
+          expected: 'Every pod Running, and no retry errors in the log.',
+        },
+      },
+    ],
+  },
+  {
+    name: 'files',
+    description: 'The files panel open on the Changes tab (opened by the screenshot script)',
+    title: 'HTTP client retries',
+    events: conversation,
+    repos: REPOS,
+  },
+  {
+    name: 'long-composer',
+    description: 'A long message being typed (typed by the screenshot script)',
+    title: 'New thread',
+    events: [],
+  },
+]

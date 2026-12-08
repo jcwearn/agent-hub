@@ -32,6 +32,10 @@ lint: ## Run golangci-lint at the pinned version, then format and lint (SPA and 
 	npm run typecheck
 	npm run typecheck --prefix agent-host
 
+.PHONY: screenshots
+screenshots: ## Screenshot every UI preview state at phone and desktop sizes into web/screenshots/ (STATES="a b" for some)
+	node scripts/ui-screenshots.mjs
+
 .PHONY: image
 image: ## Build both container images locally
 	docker build -t $(IMAGE):dev .

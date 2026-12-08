@@ -1048,3 +1048,16 @@
 
     The target is claude.ai's web layout.
   - Next: 5.1 (UI preview and screenshots). Ask before adding Playwright.
+- 2026-12-08: 5.1 (UI preview and screenshots).
+  - `web/preview.html` is served by the Vite dev server only; `vite build` builds `index.html`,
+    so the preview never reaches `web/dist`. It renders the real `App` behind a fake `fetch` and
+    `EventSource` (`web/src/preview/fake.ts`), so it follows UI changes without its own copy of
+    the layout. `?state=<name>`; with no state it lists them.
+  - States are made-up event logs in `web/src/preview/states.ts` (the repo is public: never
+    copy a real thread). `states.test.ts` checks each still folds into what its name promises.
+  - `make screenshots` (`scripts/ui-screenshots.mjs`) starts Vite itself and drives the
+    installed Chrome through `playwright-core` (no browser download; `CHROME_PATH` overrides),
+    writing `web/screenshots/<state>-<phone|desktop>.png` (ignored). `STATES="a b"` limits it.
+    The owner approved Playwright; `playwright-core` was chosen as the library without the test
+    runner or browser downloads.
+  - Next: 5.2 (shell and composer).

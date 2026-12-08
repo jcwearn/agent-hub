@@ -66,7 +66,9 @@ export function App() {
   // keyboard.
   return (
     <div
-      className="fixed inset-x-0 top-0 flex h-dvh"
+      // Inside the notch, status bar and home indicator once installed to a
+      // home screen (viewport-fit=cover).
+      className="fixed inset-x-0 top-0 flex h-dvh pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
       style={
         viewport
           ? { height: viewport.height, transform: `translateY(${viewport.top}px)` }

@@ -68,6 +68,7 @@ var testUI = fstest.MapFS{
 	"index.html":           {Data: []byte("<!doctype html><title>agent-hub</title>")},
 	"assets/index-ab12.js": {Data: []byte("console.log(1)")},
 	"favicon.svg":          {Data: []byte("<svg/>")},
+	"manifest.json":        {Data: []byte(`{"name":"agent-hub"}`)},
 }
 
 var authed = Options{AuthHeader: "X-Auth-Email", AllowedUsers: []string{"Me@Example.com"}}
@@ -235,6 +236,17 @@ func TestSPA(t *testing.T) {
 				t.Errorf("Content-Security-Policy = %q, want img-src to allow blob:", csp)
 			}
 		})
+	}
+}
+
+// The install manifest must come back as JSON: under nosniff a browser
+// refuses one served as text/plain, and Go's file server knows .json (not
+// .webmanifest).
+func TestSPAManifest(t *testing.T) {
+	h := New(&fakeStore{}, authed, testUI).Handler()
+	rec := do(t, h, http.MethodGet, "/manifest.json", "", me)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("manifest = %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }
 

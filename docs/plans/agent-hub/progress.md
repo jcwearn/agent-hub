@@ -1111,3 +1111,16 @@
     the thread is still "New thread", so a replayed event never undoes a later rename.
   - New preview state `titled`.
   - Next: 5.6 (mobile pass and PWA manifest).
+- 2026-12-08: 5.6 (mobile pass and install).
+  - From the phone screenshots: the app shell and drawers pad for the notch, status bar and
+    home indicator (`env(safe-area-inset-*)`, with `viewport-fit=cover`); header, title and
+    composer buttons are 40px on a phone; the model and mode pickers are 40px tall with a
+    chevron, sized to their value (`field-sizing-content`); diffs wrap below `md`.
+  - Install: `web/public/manifest.json` (standalone, dark), a full-bleed `icons/icon.svg`
+    rendered once to 192, 512 (also maskable) and 180 (apple-touch-icon) PNGs, and the iOS
+    meta tags. `.json`, not `.webmanifest`: Go's file server has no type for the latter and
+    `nosniff` would make the browser refuse it (`TestSPAManifest`). The link has
+    `crossorigin="use-credentials"`, so the manifest fetch carries the sign-in cookie instead
+    of being answered with the proxy's sign-in page. No service worker: neither Chrome nor
+    iOS needs one to install.
+  - Next: K1 (deploy 5.x), then the live acceptance on the phone, including installing it.

@@ -8,7 +8,7 @@
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
-| 4. Claude Code parity | In Progress | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.8 merged (#27–#34, #38), mobile layout fixes (#37, deployed 0.22.0 by k3s-cluster #1322), 4.9 in review; K1 deployed 0.17.0 (k3s-cluster #1319), K2 deployed 0.21.0 (k3s-cluster #1321), live checks passed |
+| 4. Claude Code parity | In Progress | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance passed 2026-12-08; open: the phone re-check of the mobile layout |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
 | 7. Multi-agent orchestration | Not Started | — | — |
@@ -973,3 +973,43 @@
     - Changes: the branch, the changed files and the coloured diff, with a picker when the
       workspace has more than one repo.
   - Next: K3 (deploy 4.8 and 4.9), then the Phase 4 live acceptance.
+- 2026-12-08: K3 deployed 0.24.0 (k3s-cluster #1323). Migration 0011 ran in the migrate init
+  container, and the `attachments` table exists.
+- 2026-12-08: Phase 4 live acceptance in Chrome. The owner was signed in and approved the
+  push card.
+  - **Attachment and diff view (thread 16):**
+    - An image pasted into the composer reached the model. Without opening any file, the agent
+      answered "BLUE 42" on a red background.
+    - The file browser showed `.attachments/<message>/acceptance.png`, and `.home` and
+      `.agent-host` stayed hidden.
+    - The Changes tab showed `k3s-cluster on chore/agent-hub-acceptance`, with the README line
+      and the new untracked file, coloured.
+  - **Plan, approve, execute, PR (thread 17):**
+    - Plan mode produced a plan card. "Approve and auto-accept edits" switched the mode.
+    - The agent then opened draft PR alert-agent #46 (from the App, README.md only), and its chip
+      showed `#46 draft`.
+    - Run from Chrome, not the phone.
+  - **Two repos (thread 18):**
+    - `@k3s-cluster @alert-agent` opened linked draft PRs k3s-cluster #1324 and alert-agent #47.
+      Each body links the other, and the chips show both.
+    - The agent used k3s-cluster's `/review-upgrade` skill. alert-agent has no `.claude/`, so
+      it has no skills to use. That's a gap in the repo, not in agent-hub.
+  - **Push to a non-`agent/` branch:**
+    - The hook refuses a push that would create a non-`agent/` branch, even with a card. Cards
+      cover only branches that already exist. That's the intended policy, now written down here.
+    - With `renovate/agent-hub-acceptance` created from `main` by hand, the card named the push.
+    - A denial blocked it: GitHub was unchanged and the audit has `approval … reject`.
+    - An approval let exactly one push through: audit `approval … approve`, then the proxy's
+      `github.git … allow` with `approved_by` set to the owner.
+  - **Handoff:**
+    - `request_user_action` raised a card with a copyable `kubectl get nodes`.
+    - It was answered "Done, with output". The agent got the output fenced as untrusted, and
+      counted 3 nodes, all Ready, from it alone.
+  - **Bug found:** the composer's chip thumbnail was blank, because the CSP's `img-src` had no
+    `blob:`. Fixed in the PR that records these results.
+  - **To clean up (the owner's):**
+    - draft PRs alert-agent #46 and #47, and k3s-cluster #1324, with their `agent/` branches
+    - `renovate/agent-hub-acceptance`
+    - the local branch `chore/agent-hub-acceptance` in thread 16's workspace, which goes with
+      the session
+  - **Still open:** the owner's phone re-check of the mobile layout (0.22.0+).

@@ -79,7 +79,9 @@ func (s *Server) Handler() http.Handler {
 // contentSecurityPolicy keeps every page to this origin. Inline styles are
 // allowed because Radix's scroll lock injects a <style> element; no script is
 // ever inline.
-const contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+// img-src allows blob: for the composer's previews of picked images, which
+// are object URLs of local files.
+const contentSecurityPolicy = "default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 func securityHeaders(next http.Handler) http.Handler {

@@ -14,7 +14,13 @@ import type {
   SDKUserMessage,
   query,
 } from '@anthropic-ai/claude-agent-sdk'
-import { type ApprovalAsk, checkCommand, classifyApproval, managedSettings } from './policy.ts'
+import {
+  type ApprovalAsk,
+  type Violation,
+  checkCommand,
+  classifyApproval,
+  managedSettings,
+} from './policy.ts'
 import type { Approval, DownFrame, PermissionDecisionFrame, StateFrame } from './protocol.ts'
 import type { Outgoing } from './relay.ts'
 
@@ -28,18 +34,18 @@ export interface HostOptions {
   send: (frame: Outgoing) => void
   /** Called with the session id from each init, to persist it for resume. */
   saveSessionId: (id: string) => void
-  /** Runs a read-only git command in dir and returns its trimmed output
-   * ('' if it fails). Defaults to the git binary; tests pass a fake. */
+  /** Runs a read-only git command in dir and returns its trimmed output,
+   * or null if it fails. Defaults to the git binary; tests pass a fake. */
   git?: Git
   log?: (msg: string) => void
 }
 
-export type Git = (args: string[], dir: string) => Promise<string>
+export type Git = (args: string[], dir: string) => Promise<string | null>
 
 const runGit: Git = (args, dir) =>
   new Promise((done) =>
-    execFile('git', args, { cwd: dir, timeout: 5000 }, (err, out) =>
-      done(err ? '' : String(out).trim()),
+    execFile('git', args, { cwd: dir, timeout: 10000 }, (err, out) =>
+      done(err ? null : String(out).trim()),
     ),
   )
 
@@ -49,20 +55,31 @@ export function repoFromURL(url: string): string {
   return m ? `${m[1]}/${m[2]}` : ''
 }
 
+/** What the hook does with a command that acts on GitHub: the approvals its
+ * card asks for, or the reason it is refused outright. */
+export interface Resolved {
+  approvals: Approval[]
+  refused?: Violation
+}
+
 /** Completes what the command line left out of each ask from git, in the
  * directory the command runs in: the repo from the remote, and the branch a
  * bare `git push` goes to. A push to an agent/* branch needs no approval and
- * is dropped. */
+ * is dropped. A push that would create a branch outside agent/ is refused:
+ * the github-proxy never lets one through, so a card would promise what an
+ * approval cannot give. */
 export async function resolveApprovals(
   asks: ApprovalAsk[],
   cwd: string,
   git: Git,
-): Promise<Approval[]> {
+): Promise<Resolved> {
   const out: Approval[] = []
+  const origin = async (dir: string, remote = 'origin') =>
+    repoFromURL((await git(['remote', 'get-url', remote], dir)) ?? '')
   for (const a of asks) {
     const dir = a.dir ? resolvePath(cwd, a.dir) : cwd
     if (a.action !== 'push') {
-      const repo = a.repo ?? repoFromURL(await git(['remote', 'get-url', 'origin'], dir))
+      const repo = a.repo ?? (await origin(dir))
       out.push(approval(a.action, repo, a.target))
       continue
     }
@@ -71,21 +88,40 @@ export async function resolveApprovals(
     if (branch === '' || branch === 'HEAD') {
       // Where a bare push goes: the push destination git would use, or the
       // current branch (push.default simple).
-      const dest = branch === '' ? await git(['rev-parse', '--abbrev-ref', '@{push}'], dir) : ''
+      const dest =
+        branch === '' ? ((await git(['rev-parse', '--abbrev-ref', '@{push}'], dir)) ?? '') : ''
       const slash = dest.indexOf('/')
       if (slash > 0) {
         remote ||= dest.slice(0, slash)
         branch = dest.slice(slash + 1)
       } else {
-        branch = await git(['branch', '--show-current'], dir)
+        branch = (await git(['branch', '--show-current'], dir)) ?? ''
       }
     }
     if (branch.startsWith('agent/')) continue
-    const repo =
-      repoFromURL(remote) || repoFromURL(await git(['remote', 'get-url', remote || 'origin'], dir))
+    const repo = repoFromURL(remote) || (await origin(dir, remote || 'origin'))
+    if (branch) {
+      // '' is a definite "no such branch"; null (git failed) leaves it to
+      // the card and the proxy.
+      const found = await git(
+        ['ls-remote', '--heads', remote || 'origin', `refs/heads/${branch}`],
+        dir,
+      )
+      if (found === '')
+        return {
+          approvals: [],
+          refused: {
+            rule: 'git-push-new-branch',
+            reason:
+              `agent-hub policy: agents create branches only under agent/. ${branch} does not exist` +
+              `${repo ? ` in ${repo}` : ''}, so this push would create it. Push to an agent/ branch ` +
+              'instead, or ask the user to create the branch first.',
+          },
+        }
+    }
     out.push(approval('push', repo, branch))
   }
-  return out
+  return { approvals: out }
 }
 
 function approval(action: ApprovalAsk['action'], repo: string, target: string): Approval {
@@ -295,19 +331,22 @@ export class Host {
     if (input.hook_event_name !== 'PreToolUse') return {}
     const toolInput = (input.tool_input ?? {}) as Record<string, unknown>
     const command = typeof toolInput.command === 'string' ? toolInput.command : ''
-    const v = checkCommand(command)
+    let v = checkCommand(command)
     if (!v) {
       const asks = classifyApproval(command)
       if (!asks.length) return {}
-      const approvals = await resolveApprovals(asks, input.cwd, this.#git)
-      if (!approvals.length) return {}
-      if (toolUseID) this.#asks.set(toolUseID, approvals)
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'ask',
-          permissionDecisionReason: `Needs your approval on GitHub: ${approvals.map((a) => a.summary).join('; ')}`,
-        },
+      const { approvals, refused } = await resolveApprovals(asks, input.cwd, this.#git)
+      v = refused ?? null
+      if (!v && !approvals.length) return {}
+      if (!v) {
+        if (toolUseID) this.#asks.set(toolUseID, approvals)
+        return {
+          hookSpecificOutput: {
+            hookEventName: 'PreToolUse',
+            permissionDecision: 'ask',
+            permissionDecisionReason: `Needs your approval on GitHub: ${approvals.map((a) => a.summary).join('; ')}`,
+          },
+        }
       }
     }
     this.#opts.send({

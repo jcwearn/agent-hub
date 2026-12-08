@@ -8,7 +8,7 @@
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
-| 4. Claude Code parity | In Progress | 2026-12-07 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.3 merged (#27–#29), 4.4 in review |
+| 4. Claude Code parity | In Progress | 2026-12-07 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.4 merged (#27–#30); K1 deployed 0.17.0 (k3s-cluster #1319), live checks passed |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
 | 7. Multi-agent orchestration | Not Started | — | — |
@@ -769,3 +769,29 @@
   - The tool call itself also shows as a generic tool card next to the handoff card. That's
     fine for now; revisit at K1 if it's noisy.
   - Next: K1 (deploy the cards, with live checks) once the 4.4 release is cut, then 4.5.
+- 2026-12-08: K1 deployed 0.17.0 (k3s-cluster #1319). Migrations 0007–0009 ran. Live checks in
+  thread 14, run with the owner's go-ahead to click the test cards:
+  - Plan → Approve: the card showed the plan from ExitPlanMode's `plan` input (the 4.2 open
+    question). Approving switched the mode to Default, recorded with the approver.
+  - AskUserQuestion: the chosen option reached the tool's input, and the agent acted on it.
+  - Approval card for a push to a non-`agent/*` branch:
+    - Denied: nothing ran, the approval was `rejected`, and no branch appeared on GitHub.
+    - Approved against a branch that already existed: the grant was used once, and the push
+      was audited `allow` with `approved_by`.
+  - Handoff: the tool returned at once and the agent ended its turn. The answer with output
+    arrived fenced, started a turn, and the agent used it. The answer was audited.
+  - 390px: Chrome wouldn't make the window narrower than about 606px. The cards lay out well at
+    that width; the real 390px check is the owner's, on a phone.
+  - Found and fixed after K1:
+    - The hook asked about a push that would *create* a non-`agent/*` branch. The proxy always
+      denies that, so the card promised what approval couldn't give. The hook now asks
+      `git ls-remote` whether the branch exists (a read through the proxy). A definite "no"
+      refuses the command as `git-push-new-branch`, audited like other hook refusals. If git
+      can't tell, the card stays and the proxy decides. `Git` now returns null on failure, so a
+      failed lookup isn't read as "no".
+    - The handoff tool's own call no longer shows as a tool card beside its HandoffCard.
+    - "Reconnecting…" flickered during turns: Envoy Gateway's default route timeout cut the
+      SSE stream. Fixed in k3s-cluster with a BackendTrafficPolicy, as hivemind has.
+  - The test branch `k1-check/approval` in agent-hub is the owner's to delete.
+  - Next: 4.5 (session toolchain). The cluster nodes are amd64, so the image checks are done
+    on amd64, not arm64 as the plan said.

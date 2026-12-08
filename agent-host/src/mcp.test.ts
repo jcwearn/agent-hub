@@ -117,3 +117,11 @@ test("controllerRepos posts to the session port's /session/repos with the token"
   await secure('app')
   assert.equal(seen[2].url, 'https://c/session/repos')
 })
+
+test('checkout_repo is marked read-only and steers away from gh api', () => {
+  const t = checkoutRepo({ add: async () => ({ error: 'unused' }), checkout: async () => null })
+  assert.equal(t.annotations?.readOnlyHint, true)
+  assert.match(t.description, /call this first/)
+  assert.match(t.description, /gh api/)
+  assert.match(t.description, /plan mode/)
+})

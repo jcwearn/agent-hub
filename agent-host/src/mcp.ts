@@ -51,7 +51,11 @@ export function checkoutRepo(repos: Repos) {
   return tool(
     'checkout_repo',
     'Check out another GitHub repo into the workspace, as /workspace/<name>, and add it to this ' +
-      "thread. Only repos agent-hub's GitHub App is installed on can be checked out; git clone " +
+      'thread. If a repo you need to read or change is not under /workspace, call this first, ' +
+      'then use Read, Grep and Glob on it: do not read its files through `gh api` or clone it ' +
+      'elsewhere, since every such command needs the user to approve it. Checking out changes ' +
+      'nothing in the repo or for the user, so it is fine in plan mode. ' +
+      "Only repos agent-hub's GitHub App is installed on can be checked out; git clone " +
       'cannot reach the others. Its skills become usable at once, as <name>-<skill>. Its ' +
       'CLAUDE.md is loaded from the next turn: read /workspace/<name>/CLAUDE.md yourself if you ' +
       'need it now.',
@@ -78,6 +82,9 @@ export function checkoutRepo(repos: Repos) {
         ],
       }
     },
+    // Read-only as far as the user's code goes: a clone into this session's
+    // own workspace. The hint lets plan mode run it without a prompt.
+    { annotations: { readOnlyHint: true, idempotentHint: true } },
   )
 }
 

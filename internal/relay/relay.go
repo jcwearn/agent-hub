@@ -56,12 +56,18 @@ const (
 	helloTimeout = 30 * time.Second
 	// writeTimeout bounds every write to agent-host.
 	writeTimeout = 10 * time.Second
+	// GrantTTL is how long an approved GitHub action stays usable. The
+	// command runs as soon as the card is approved, so this only needs to
+	// cover the command reaching GitHub.
+	GrantTTL = 10 * time.Minute
 )
 
 // Store is what the relay needs from the database.
 type Store interface {
 	SetSessionState(ctx context.Context, id int64, state string) (store.Session, error)
 	SetThreadMode(ctx context.Context, id int64, mode string) (store.Thread, error)
+	RequestApprovals(ctx context.Context, threadID int64, requestID string, reqs []store.ApprovalRequest) error
+	DecideApprovals(ctx context.Context, threadID int64, requestID string, approve bool, by string, ttl time.Duration) ([]store.Approval, error)
 	QueuedMessages(ctx context.Context, threadID int64) ([]store.Message, error)
 	MarkMessageDelivered(ctx context.Context, threadID, id int64) (*store.Event, error)
 	RunningTurn(ctx context.Context, threadID int64) (store.Turn, error)
@@ -256,10 +262,7 @@ func (c *conn) handle(ctx context.Context, f up) error {
 		case "delivered":
 			err = c.delivered(ctx, f)
 		case "permission_request":
-			err = c.event(ctx, f.Seq, EventPermissionRequest, permissionRequest{
-				ID: f.ID, ToolName: f.ToolName, Input: capPayload(f.Input), Title: f.Title, Reason: f.Reason,
-				Suggestions: f.Suggestions,
-			})
+			err = c.permissionRequest(ctx, f)
 		case "policy_denied":
 			err = c.policyDenied(ctx, f)
 		case "error":
@@ -315,6 +318,30 @@ type permissionRequest struct {
 	Title       string          `json:"title,omitempty"`
 	Reason      string          `json:"reason,omitempty"`
 	Suggestions json.RawMessage `json:"suggestions,omitempty"`
+	Approvals   []approvalAsk   `json:"approvals,omitempty"`
+}
+
+// permissionRequest records a card, and the GitHub actions it asks to
+// approve as pending approvals: approving the card grants them. They come
+// from agent-host, never from the browser that answers the card.
+func (c *conn) permissionRequest(ctx context.Context, f up) error {
+	var reqs []store.ApprovalRequest
+	for _, a := range f.Approvals {
+		if a.Repo != "" {
+			reqs = append(reqs, store.ApprovalRequest{
+				GrantKey: store.GrantKey{Action: a.Action, Repo: a.Repo, Target: a.Target}, Summary: a.Summary,
+			})
+		}
+	}
+	if len(reqs) > 0 {
+		if err := c.r.store.RequestApprovals(ctx, c.sess.ThreadID, f.ID, reqs); err != nil {
+			return err
+		}
+	}
+	return c.event(ctx, f.Seq, EventPermissionRequest, permissionRequest{
+		ID: f.ID, ToolName: f.ToolName, Input: capPayload(f.Input), Title: f.Title, Reason: f.Reason,
+		Suggestions: f.Suggestions, Approvals: f.Approvals,
+	})
 }
 
 // sdkHead is the part of an SDK message the relay reads.
@@ -603,7 +630,29 @@ type Decision struct {
 }
 
 // Decide answers a permission request, and records the answer and who gave it.
+// The GitHub actions the card asked about are granted (or refused) first: the
+// command runs as soon as agent-host hears the answer.
 func (r *Relay) Decide(ctx context.Context, threadID int64, id string, d Decision, by string) error {
+	if _, err := r.conn(threadID); err != nil {
+		return err
+	}
+	approvals, err := r.store.DecideApprovals(ctx, threadID, id, d.Allow, by, GrantTTL)
+	if err != nil {
+		return err
+	}
+	for _, a := range approvals {
+		decision := "reject"
+		if d.Allow {
+			decision = "approve"
+		}
+		payload, _ := json.Marshal(map[string]any{"request": id, "approval": a.ID, "summary": a.Summary, "expiresAt": a.ExpiresAt})
+		if _, err := r.store.Audit(ctx, store.AuditEvent{
+			Actor: by, ThreadID: &threadID, Kind: "approval",
+			Target: a.Action + " " + a.Repo + " " + a.Target, Decision: decision, Payload: payload,
+		}); err != nil {
+			return err
+		}
+	}
 	if err := r.send(ctx, threadID, permissionDecisionFrame{
 		Type: "permission_decision", ID: id, Allow: d.Allow, Message: d.Message,
 		Answers: d.Answers, Mode: d.Mode, Remember: d.Remember,

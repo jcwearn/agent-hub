@@ -12,7 +12,10 @@ package ghproxy
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
+
+	"github.com/jcwearn/agent-hub/internal/store"
 )
 
 // Verdict is what the proxy does with a request.
@@ -21,8 +24,8 @@ type Verdict int
 const (
 	// Deny refuses the request.
 	Deny Verdict = iota
-	// Approve needs a human's approval in the UI. Until that exists the
-	// proxy refuses it, recording why.
+	// Approve needs a human's approval in the UI: the proxy forwards it only
+	// with a grant for each of the decision's Asks, from an approval card.
 	Approve
 	// Allow forwards the request.
 	Allow
@@ -45,6 +48,24 @@ type Decision struct {
 	Reason  string
 	// Repos the request acts on (owner/name), when known.
 	Repos []string
+	// Asks are what an Approve decision needs granted: one grant each.
+	Asks []store.GrantKey
+	// ApprovedBy names who approved the grants that let it through.
+	ApprovedBy []string
+}
+
+// asking adds what an Approve decision needs granted: action in repo on
+// target (a ref, an issue or PR number, or "" for any).
+func (d Decision) asking(action, repo, target string) Decision {
+	d.Asks = append(d.Asks, store.GrantKey{Action: action, Repo: strings.ToLower(repo), Target: target})
+	return d
+}
+
+func number(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
 }
 
 func allow(reason string, repos ...string) Decision {
@@ -67,6 +88,9 @@ func worse(a, b Decision) Decision {
 		return b
 	}
 	a.Repos = appendNew(a.Repos, b.Repos...)
+	if a.Verdict == Approve && b.Verdict == Approve {
+		a.Asks = append(a.Asks, b.Asks...)
+	}
 	return a
 }
 
@@ -95,6 +119,8 @@ type Node struct {
 	// Author is the login of whoever opened the PR or issue, as the REST API
 	// spells it (an App's bot is "name[bot]"). Empty for other node types.
 	Author string
+	// Number is the PR's or issue's number; 0 for other node types.
+	Number int
 }
 
 // Facts answers the policy's questions about GitHub and the hub. A lookup

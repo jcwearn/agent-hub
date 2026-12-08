@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/jcwearn/agent-hub/internal/store"
 )
 
 // REST is one call to the REST API, with the path as the client sent it to
@@ -48,14 +50,22 @@ var restRules = []restRule{
 	{http.MethodPost, "issues", createIssue},
 	{http.MethodPatch, "issues/{n}", editIssue},
 	{http.MethodPost, "issues/{n}/comments", fixed(Allow, "comment on an issue or PR")},
-	{http.MethodPost, "issues/{n}/labels", fixed(Approve, "labels can drive release workflows")},
-	{http.MethodPut, "issues/{n}/labels", fixed(Approve, "labels can drive release workflows")},
-	{http.MethodDelete, "issues/{n}/labels", fixed(Approve, "labels can drive release workflows")},
-	{http.MethodDelete, "issues/{n}/labels/{id}", fixed(Approve, "labels can drive release workflows")},
+	{http.MethodPost, "issues/{n}/labels", labels},
+	{http.MethodPut, "issues/{n}/labels", labels},
+	{http.MethodDelete, "issues/{n}/labels", labels},
+	{http.MethodDelete, "issues/{n}/labels/{id}", labels},
 	{http.MethodPost, "actions/runs/{id}/rerun", fixed(Allow, "re-run a workflow")},
 	{http.MethodPost, "actions/runs/{id}/rerun-failed-jobs", fixed(Allow, "re-run failed jobs")},
 	{http.MethodPost, "actions/jobs/{id}/rerun", fixed(Allow, "re-run a job")},
-	{http.MethodPost, "actions/workflows/{id}/dispatches", fixed(Approve, "workflow_dispatch can deploy")},
+	{http.MethodPost, "actions/workflows/{id}/dispatches", dispatch},
+}
+
+func labels(_ context.Context, _ *Policy, c restCall) Decision {
+	return approve("labels can drive release workflows", c.repo).asking(store.ActionLabel, c.repo, number(c.n))
+}
+
+func dispatch(_ context.Context, _ *Policy, c restCall) Decision {
+	return approve("workflow_dispatch can deploy", c.repo).asking(store.ActionWorkflow, c.repo, "")
 }
 
 func fixed(v Verdict, reason string) func(context.Context, *Policy, restCall) Decision {
@@ -170,7 +180,7 @@ func editIssue(ctx context.Context, p *Policy, c restCall) Decision {
 		return deny(err.Error(), c.repo)
 	}
 	if _, ok := body["labels"]; ok {
-		return approve("labels can drive release workflows", c.repo)
+		return labels(ctx, p, c)
 	}
 	author, err := p.Facts.Author(ctx, c.repo, c.n)
 	if err != nil {
@@ -180,7 +190,7 @@ func editIssue(ctx context.Context, p *Policy, c restCall) Decision {
 		return allow("edit the agent's own issue or PR", c.repo)
 	}
 	if closesOnly(body) {
-		return approve(fmt.Sprintf("closing #%d, which %s opened", c.n, author), c.repo)
+		return approve(fmt.Sprintf("closing #%d, which %s opened", c.n, author), c.repo).asking(store.ActionClose, c.repo, number(c.n))
 	}
 	return deny(fmt.Sprintf("#%d was opened by %s; agents edit only their own", c.n, author), c.repo)
 }
@@ -226,9 +236,9 @@ func createIssue(_ context.Context, _ *Policy, c restCall) Decision {
 	if err != nil {
 		return deny(err.Error(), c.repo)
 	}
-	if labels, ok := body["labels"]; ok && labels != nil {
-		if l, isList := labels.([]any); !isList || len(l) > 0 {
-			return approve("labels can drive release workflows", c.repo)
+	if ls, ok := body["labels"]; ok && ls != nil {
+		if l, isList := ls.([]any); !isList || len(l) > 0 {
+			return approve("labels can drive release workflows", c.repo).asking(store.ActionLabel, c.repo, "")
 		}
 	}
 	return allow("open an issue", c.repo)

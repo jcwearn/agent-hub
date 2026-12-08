@@ -9,6 +9,8 @@ import (
 
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/parser"
+
+	"github.com/jcwearn/agent-hub/internal/store"
 )
 
 // GraphQL decides a request to the GraphQL endpoint. Queries are reads and
@@ -118,7 +120,7 @@ var mutationRules = map[string]mutationRule{
 	"createIssue": func(ctx context.Context, p *Policy, in map[string]any) Decision {
 		return p.onNode(ctx, in, "repositoryId", func(Node) Decision {
 			if hasItems(in["labelIds"]) {
-				return approve("labels can drive release workflows")
+				return labelsOn(Node{})
 			}
 			return allow("open an issue")
 		})
@@ -142,10 +144,10 @@ var mutationRules = map[string]mutationRule{
 		return p.closeNode(ctx, in, "issueId")
 	},
 	"addLabelsToLabelable": func(ctx context.Context, p *Policy, in map[string]any) Decision {
-		return p.onNode(ctx, in, "labelableId", func(Node) Decision { return approve("labels can drive release workflows") })
+		return p.onNode(ctx, in, "labelableId", labelsOn)
 	},
 	"removeLabelsFromLabelable": func(ctx context.Context, p *Policy, in map[string]any) Decision {
-		return p.onNode(ctx, in, "labelableId", func(Node) Decision { return approve("labels can drive release workflows") })
+		return p.onNode(ctx, in, "labelableId", labelsOn)
 	},
 	"addPullRequestReview": func(ctx context.Context, p *Policy, in map[string]any) Decision {
 		return p.onNode(ctx, in, "pullRequestId", func(Node) Decision { return reviewEvent(in) })
@@ -211,7 +213,20 @@ func (p *Policy) onNode(ctx context.Context, in map[string]any, key string, then
 	}
 	d := then(n)
 	d.Repos = appendNew(d.Repos, n.Repo)
+	for i := range d.Asks {
+		d.Asks[i].Repo = strings.ToLower(n.Repo)
+	}
 	return d
+}
+
+// labelsOn needs approval for a label change on n; the repo is filled in by
+// onNode.
+func labelsOn(n Node) Decision {
+	return approve("labels can drive release workflows").asking(store.ActionLabel, "", number(n.Number))
+}
+
+func closing(n Node) Decision {
+	return approve("closing an issue or PR "+n.Author+" opened").asking(store.ActionClose, "", number(n.Number))
 }
 
 // editNode: the bot's own PR or issue may be edited; someone else's only
@@ -219,13 +234,13 @@ func (p *Policy) onNode(ctx context.Context, in map[string]any, key string, then
 func (p *Policy) editNode(ctx context.Context, in map[string]any, key string) Decision {
 	return p.onNode(ctx, in, key, func(n Node) Decision {
 		if hasItems(in["labelIds"]) {
-			return approve("labels can drive release workflows")
+			return labelsOn(n)
 		}
 		if p.isBot(n.Author) {
 			return allow("edit the agent's own issue or PR")
 		}
 		if closesOnlyInput(in, key) {
-			return approve("closing an issue or PR " + n.Author + " opened")
+			return closing(n)
 		}
 		return deny("opened by " + n.Author + "; agents edit only their own")
 	})
@@ -245,7 +260,7 @@ func (p *Policy) closeNode(ctx context.Context, in map[string]any, key string) D
 		if p.isBot(n.Author) {
 			return allow("close the agent's own issue or PR")
 		}
-		return approve("closing an issue or PR " + n.Author + " opened")
+		return closing(n)
 	})
 }
 

@@ -3,6 +3,9 @@ package relay
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+
+	"github.com/jcwearn/agent-hub/internal/store"
 )
 
 // The frames the controller and agent-host exchange over the session
@@ -32,6 +35,24 @@ type up struct {
 	Mode string `json:"mode"`
 	// Suggestions are the SDK's suggested rules on a permission request.
 	Suggestions json.RawMessage `json:"suggestions"`
+	// Approvals are the GitHub actions a permission request asks to
+	// approve, as agent-host's hook resolved them.
+	Approvals []approvalAsk `json:"approvals"`
+}
+
+// approvalAsk is one GitHub action a permission card asks about. Repo is
+// empty when agent-host could not tell which; such an action gets no grant.
+type approvalAsk struct {
+	Action  string `json:"action"`
+	Repo    string `json:"repo"`
+	Target  string `json:"target"`
+	Summary string `json:"summary"`
+}
+
+var fullName = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+
+func (a approvalAsk) valid() bool {
+	return store.ValidAction(a.Action) && a.Summary != "" && (a.Repo == "" || fullName.MatchString(a.Repo)) && len(a.Target) <= 255
 }
 
 // parseUp decodes and checks a frame from agent-host.
@@ -54,6 +75,9 @@ func parseUp(raw []byte) (up, error) {
 		ok = f.Seq > 0 && f.MessageID > 0
 	case "permission_request":
 		ok = f.Seq > 0 && f.ID != "" && f.ToolName != "" && isObject(f.Input) && (f.Suggestions == nil || isArray(f.Suggestions))
+		for _, a := range f.Approvals {
+			ok = ok && a.valid()
+		}
 	case "policy_denied":
 		ok = f.Seq > 0 && f.ToolName != "" && f.Rule != "" && isObject(f.Input)
 	case "error":

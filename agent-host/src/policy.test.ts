@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkCommand, simpleCommands } from './policy.ts'
+import { checkCommand, classifyApproval, simpleCommands } from './policy.ts'
 
 const refused: [string, string][] = [
   // gh
@@ -126,4 +126,88 @@ test('a pathologically nested line ends', () => {
   for (let i = 0; i < 20; i++) deep = `bash -c ${JSON.stringify(deep)}`
   assert.equal(checkCommand(deep)?.rule, 'too-deep')
   assert.doesNotThrow(() => checkCommand('$('.repeat(5000)))
+})
+
+test('recognises each GitHub action that needs approval, however it is spelled', () => {
+  const cases: [string, object[]][] = [
+    // git push to a branch the agent did not create (agent/* is the proxy's call)
+    ['git push origin renovate/x', [{ action: 'push', remote: 'origin', target: 'renovate/x' }]],
+    [
+      'git push origin HEAD:refs/heads/main',
+      [{ action: 'push', remote: 'origin', target: 'main' }],
+    ],
+    ['git push', [{ action: 'push', remote: '', target: '' }]],
+    ['git push -u origin HEAD', [{ action: 'push', remote: 'origin', target: 'HEAD' }]],
+    [
+      'git push origin agent/x renovate/y',
+      [{ action: 'push', remote: 'origin', target: 'renovate/y' }],
+    ],
+    ['git push origin agent/x', []],
+    ['git push -o ci.skip origin main', [{ action: 'push', remote: 'origin', target: 'main' }]],
+    [
+      'cd k3s-cluster && git push origin main',
+      [{ action: 'push', remote: 'origin', target: 'main', dir: 'k3s-cluster' }],
+    ],
+    [
+      'git -C repo push origin main',
+      [{ action: 'push', remote: 'origin', target: 'main', dir: 'repo' }],
+    ],
+    // labels
+    ['gh pr edit 12 --add-label release:minor', [{ action: 'label', target: '12' }]],
+    [
+      "gh issue edit '#4' --remove-label=bug -R octo/app",
+      [{ action: 'label', target: '4', repo: 'octo/app' }],
+    ],
+    [
+      'gh pr edit https://github.com/octo/app/pull/7 --add-label x',
+      [{ action: 'label', target: '7', repo: 'octo/app' }],
+    ],
+    ['gh pr edit --add-label x', [{ action: 'label', target: '' }]],
+    ['gh pr create --fill --label release:skip', [{ action: 'label', target: '' }]],
+    [
+      'gh api repos/octo/app/issues/3/labels -f labels[]=x',
+      [{ action: 'label', target: '3', repo: 'octo/app' }],
+    ],
+    [
+      'gh api -X DELETE /repos/octo/app/issues/3/labels/x',
+      [{ action: 'label', target: '3', repo: 'octo/app' }],
+    ],
+    // closing
+    ['gh pr close 9', [{ action: 'close', target: '9' }]],
+    ['gh issue close 9 -c "dup" -R octo/app', [{ action: 'close', target: '9', repo: 'octo/app' }]],
+    [
+      'gh api -X PATCH repos/octo/app/pulls/9 -f state=closed',
+      [{ action: 'close', target: '9', repo: 'octo/app' }],
+    ],
+    // workflow_dispatch
+    ['gh workflow run deploy.yml -f env=prod', [{ action: 'workflow', target: 'deploy.yml' }]],
+    [
+      'gh api repos/octo/app/actions/workflows/deploy.yml/dispatches -f ref=main',
+      [{ action: 'workflow', target: '', repo: 'octo/app' }],
+    ],
+    // several in one line
+    [
+      'git push origin main && gh pr close 3',
+      [
+        { action: 'push', remote: 'origin', target: 'main' },
+        { action: 'close', target: '3' },
+      ],
+    ],
+  ]
+  for (const [line, want] of cases) assert.deepEqual(classifyApproval(line), want, line)
+})
+
+test('allowed and refused commands need no approval card', () => {
+  for (const line of [
+    'git status',
+    'git push origin agent/fix-it',
+    'gh pr create --fill',
+    'gh pr edit 3 --title "x"',
+    'gh pr view 3',
+    'gh api repos/octo/app/issues/3/labels',
+    'gh api repos/octo/app/pulls/9 -f title=x -X PATCH',
+    'gh run rerun 5',
+    'echo gh pr close 3',
+  ])
+    assert.deepEqual(classifyApproval(line), [], line)
 })

@@ -123,7 +123,7 @@ func (p *Proxy) rest(w http.ResponseWriter, r *http.Request, sess store.Session,
 		return
 	}
 	target := r.Method + " " + path
-	d := p.policy.REST(r.Context(), REST{Method: r.Method, Path: path, Body: body})
+	d := p.grant(r.Context(), sess, p.policy.REST(r.Context(), REST{Method: r.Method, Path: path, Body: body}))
 	if d.Verdict != Allow {
 		p.refuse(w, r, sess, "rest", target, d, nil)
 		return
@@ -154,6 +154,7 @@ func (p *Proxy) graphql(w http.ResponseWriter, r *http.Request, sess store.Sessi
 		return
 	}
 	d, mutations := p.policy.GraphQL(r.Context(), body)
+	d = p.grant(r.Context(), sess, d)
 	target := "query"
 	if len(mutations) > 0 {
 		target = "mutation " + strings.Join(mutations, ",")
@@ -294,9 +295,37 @@ func (p *Proxy) refuse(w http.ResponseWriter, r *http.Request, sess store.Sessio
 	apiError(w, http.StatusForbidden, refusal(d))
 }
 
+// grant lets an Approve decision through if the thread holds an approval
+// card's grant for each of its asks, using them up.
+func (p *Proxy) grant(ctx context.Context, sess store.Session, d Decision) Decision {
+	if d.Verdict != Approve || len(d.Asks) == 0 {
+		return d
+	}
+	used, ok, err := p.st.UseGrants(ctx, sess.ThreadID, d.Asks)
+	if err != nil {
+		slog.Error("github proxy: checking grants", "thread", sess.ThreadID, "err", err)
+		return d
+	}
+	if !ok {
+		return d
+	}
+	d.Verdict = Allow
+	d.Reason = "approved: " + d.Reason
+	for _, g := range used {
+		d.ApprovedBy = appendNew(d.ApprovedBy, g.DecidedBy)
+	}
+	return d
+}
+
+// approvalHelp tells the agent how to get a request that needs approval
+// approved.
+const approvalHelp = "agent-hub shows the user an approval card for commands it recognises " +
+	"(git push, gh pr/issue edit with labels, gh pr/issue close, gh workflow run, gh api to labels or dispatches); " +
+	"run it as one of those. An approval covers one request for 10 minutes"
+
 func refusal(d Decision) string {
 	if d.Verdict == Approve {
-		return "agent-hub policy: needs approval in the agent-hub UI, which is not available yet: " + d.Reason
+		return "agent-hub policy: needs the user's approval first (" + d.Reason + "). " + approvalHelp + "."
 	}
 	return "agent-hub policy: " + d.Reason
 }
@@ -313,6 +342,9 @@ func (p *Proxy) record(ctx context.Context, sess store.Session, kind, target str
 	payload := map[string]any{"reason": d.Reason, "session": sess.ID}
 	if len(d.Repos) > 0 {
 		payload["repos"] = d.Repos
+	}
+	if len(d.ApprovedBy) > 0 {
+		payload["approved_by"] = d.ApprovedBy
 	}
 	for k, v := range extra {
 		payload[k] = v

@@ -158,6 +158,28 @@ describe('transcript', () => {
     expect(t.items[0]).not.toHaveProperty('expired')
   })
 
+  it('keeps the GitHub actions a card asks to approve', () => {
+    const t = fold(
+      ev('permission_request', {
+        id: 'p',
+        toolName: 'Bash',
+        input: { command: 'git push' },
+        approvals: [
+          {
+            action: 'push',
+            repo: 'octo/app',
+            target: 'refs/heads/main',
+            summary: 'push to main in octo/app',
+          },
+          { action: 'close' },
+        ],
+      }),
+      ev('permission_request', { id: 'q', toolName: 'Bash', input: {}, approvals: [] }),
+    )
+    expect(t.items[0]).toMatchObject({ approvals: ['push to main in octo/app'] })
+    expect(t.items[1]).toMatchObject({ approvals: undefined })
+  })
+
   it('records what a decision carried, and the mode the session reports', () => {
     seq = 0
     let t = fold(

@@ -46,8 +46,8 @@ func TestIssueAuthor(t *testing.T) {
 
 func TestNode(t *testing.T) {
 	answers := map[string]string{
-		"PR_bot":  `{"data":{"node":{"__typename":"PullRequest","repository":{"nameWithOwner":"octo/Repo-0"},"author":{"__typename":"Bot","login":"agent-hub"}}}}`,
-		"I_human": `{"data":{"node":{"__typename":"Issue","repository":{"nameWithOwner":"octo/Repo-1"},"author":{"__typename":"User","login":"jcwearn"}}}}`,
+		"PR_bot":  `{"data":{"node":{"__typename":"PullRequest","number":4,"repository":{"nameWithOwner":"octo/Repo-0"},"author":{"__typename":"Bot","login":"agent-hub"}}}}`,
+		"I_human": `{"data":{"node":{"__typename":"Issue","number":9,"repository":{"nameWithOwner":"octo/Repo-1"},"author":{"__typename":"User","login":"jcwearn"}}}}`,
 		"R_repo":  `{"data":{"node":{"__typename":"Repository","nameWithOwner":"octo/Repo-2"}}}`,
 		"U_user":  `{"data":{"node":{"__typename":"User"}}}`,
 		"missing": `{"data":{"node":null}}`,
@@ -65,8 +65,8 @@ func TestNode(t *testing.T) {
 		_, _ = w.Write([]byte(answers[req.Variables["id"].(string)]))
 	})
 	for id, want := range map[string]NodeInfo{
-		"PR_bot":  {Repo: "octo/Repo-0", Author: "agent-hub[bot]"},
-		"I_human": {Repo: "octo/Repo-1", Author: "jcwearn"},
+		"PR_bot":  {Repo: "octo/Repo-0", Author: "agent-hub[bot]", Number: 4},
+		"I_human": {Repo: "octo/Repo-1", Author: "jcwearn", Number: 9},
 		"R_repo":  {Repo: "octo/Repo-2"},
 		"U_user":  {},
 	} {

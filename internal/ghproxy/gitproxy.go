@@ -120,7 +120,7 @@ func (p *Proxy) push(w http.ResponseWriter, r *http.Request, sess store.Session,
 		return
 	}
 
-	decisions := p.policy.Push(r.Context(), sess.ThreadID, repo, cmds)
+	decisions := p.grantPush(r.Context(), sess, p.policy.Push(r.Context(), sess.ThreadID, repo, cmds))
 	allowed := true
 	for _, d := range decisions {
 		u := d.Update
@@ -141,6 +141,39 @@ func (p *Proxy) push(w http.ResponseWriter, r *http.Request, sess store.Session,
 			p.recordCreated(r.Context(), sess, repo, d.Update)
 		}
 	}
+}
+
+// grantPush lets a push whose refs are allowed or need approval through if
+// the thread holds a grant for every ref that needs one, using them up. A
+// denied ref refuses the push whatever is granted.
+func (p *Proxy) grantPush(ctx context.Context, sess store.Session, decisions []RefDecision) []RefDecision {
+	var asks []store.GrantKey
+	for _, d := range decisions {
+		switch d.Verdict {
+		case Deny:
+			return decisions
+		case Approve:
+			if len(d.Asks) == 0 {
+				return decisions
+			}
+			asks = append(asks, d.Asks...)
+		}
+	}
+	if len(asks) == 0 {
+		return decisions
+	}
+	granted := p.grant(ctx, sess, Decision{Verdict: Approve, Asks: asks})
+	if granted.Verdict != Allow {
+		return decisions
+	}
+	for i := range decisions {
+		if decisions[i].Verdict == Approve {
+			decisions[i].Verdict = Allow
+			decisions[i].Reason = "approved: " + decisions[i].Reason
+			decisions[i].ApprovedBy = granted.ApprovedBy
+		}
+	}
+	return decisions
 }
 
 // recordCreated records an agent branch as the thread's once GitHub shows

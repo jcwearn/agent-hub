@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jcwearn/agent-hub/internal/store"
 )
 
 const bot = "agent-hub[bot]"
@@ -46,8 +48,8 @@ var nodes = map[string]Node{
 	"R_app":      {Repo: "octo/app"},
 	"R_other":    {Repo: "someone/else"},
 	"PR_bot":     {Repo: "octo/app", Author: bot},
-	"PR_human":   {Repo: "octo/app", Author: "jcwearn"},
-	"I_human":    {Repo: "octo/app", Author: "jcwearn"},
+	"PR_human":   {Repo: "octo/app", Author: "jcwearn", Number: 2},
+	"I_human":    {Repo: "octo/app", Author: "jcwearn", Number: 5},
 	"PR_other":   {Repo: "someone/else", Author: bot},
 	"PRR_review": {Repo: "octo/app"},
 	"U_user":     {},
@@ -361,5 +363,60 @@ func TestWorse(t *testing.T) {
 	}
 	if d := worse(deny("x"), allow("y")); d.Verdict != Deny || d.Reason != "x" {
 		t.Errorf("worse = %+v", d)
+	}
+}
+
+// TestApproveAsks: every Approve decision names exactly what an approval card
+// must grant for it, so the proxy can match the card's grant.
+func TestApproveAsks(t *testing.T) {
+	ctx := t.Context()
+	p := policy()
+	key := func(action, target string) []store.GrantKey {
+		return []store.GrantKey{{Action: action, Repo: "octo/app", Target: target}}
+	}
+	rest := func(method, path, body string) Decision {
+		return p.REST(ctx, REST{Method: method, Path: path, Body: []byte(body)})
+	}
+	graphql := func(q string, vars map[string]any) Decision {
+		d, _ := p.GraphQL(ctx, gql(t, q, vars))
+		return d
+	}
+	tests := []struct {
+		name string
+		d    Decision
+		want []store.GrantKey
+	}{
+		{"REST labels", rest("POST", "/repos/Octo/App/issues/2/labels", `{"labels":["x"]}`), key(store.ActionLabel, "2")},
+		{"REST label removed", rest("DELETE", "/repos/octo/app/issues/2/labels/x", ""), key(store.ActionLabel, "2")},
+		{"PATCH with labels", rest("PATCH", "/repos/octo/app/issues/2", `{"labels":["x"]}`), key(store.ActionLabel, "2")},
+		{"close someone else's", rest("PATCH", "/repos/octo/app/pulls/2", `{"state":"closed"}`), key(store.ActionClose, "2")},
+		{"new issue with labels", rest("POST", "/repos/octo/app/issues", `{"title":"t","labels":["x"]}`), key(store.ActionLabel, "")},
+		{"dispatch", rest("POST", "/repos/octo/app/actions/workflows/deploy.yml/dispatches", `{"ref":"main"}`), key(store.ActionWorkflow, "")},
+		{"GraphQL labels", graphql(`mutation($id: ID!) { addLabelsToLabelable(input: {labelableId: $id, labelIds: ["L"]}) { clientMutationId } }`,
+			map[string]any{"id": "PR_human"}), key(store.ActionLabel, "2")},
+		{"GraphQL close", graphql(`mutation($id: ID!) { closeIssue(input: {issueId: $id}) { clientMutationId } }`,
+			map[string]any{"id": "I_human"}), key(store.ActionClose, "5")},
+		{"GraphQL new issue with labels", graphql(`mutation($id: ID!) { createIssue(input: {repositoryId: $id, title: "t", labelIds: ["L"]}) { clientMutationId } }`,
+			map[string]any{"id": "R_app"}), key(store.ActionLabel, "")},
+		{"two mutations, two asks", graphql(`mutation($a: ID!, $b: ID!) {
+			x: closePullRequest(input: {pullRequestId: $a}) { clientMutationId }
+			y: closeIssue(input: {issueId: $b}) { clientMutationId } }`, map[string]any{"a": "PR_human", "b": "I_human"}),
+			append(key(store.ActionClose, "2"), key(store.ActionClose, "5")...)},
+	}
+	for _, tt := range tests {
+		if tt.d.Verdict != Approve || !slices.Equal(tt.d.Asks, tt.want) {
+			t.Errorf("%s: %s %+v, want approve %+v", tt.name, tt.d.Verdict, tt.d.Asks, tt.want)
+		}
+	}
+	// An approval does not lift a denial in the same request.
+	d := graphql(`mutation($a: ID!, $b: ID!) {
+		x: closePullRequest(input: {pullRequestId: $a}) { clientMutationId }
+		y: mergePullRequest(input: {pullRequestId: $b}) { clientMutationId } }`, map[string]any{"a": "PR_human", "b": "PR_bot"})
+	if d.Verdict != Deny {
+		t.Errorf("close + merge = %s", d.Verdict)
+	}
+	pushes := p.Push(ctx, 7, "Octo/App", []RefUpdate{{Old: "a", New: "b", Ref: "refs/heads/renovate/x"}})
+	if want := key(store.ActionPush, "refs/heads/renovate/x"); pushes[0].Verdict != Approve || !slices.Equal(pushes[0].Asks, want) {
+		t.Errorf("push asks %+v, want %+v", pushes[0].Asks, want)
 	}
 }

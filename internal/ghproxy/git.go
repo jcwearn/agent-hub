@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/jcwearn/agent-hub/internal/store"
 )
 
 // isZero reports whether id is git's "no object" id: the old side of a
@@ -51,6 +53,9 @@ func (p *Policy) pushRef(ctx context.Context, thread int64, repo, defaultBranch 
 	rd := RefDecision{Update: u}
 	set := func(d Decision) RefDecision {
 		d.Repos = []string{repo}
+		for i := range d.Asks {
+			d.Asks[i].Repo = strings.ToLower(repo)
+		}
 		rd.Decision = d
 		return rd
 	}
@@ -80,7 +85,7 @@ func (p *Policy) pushRef(ctx context.Context, thread int64, repo, defaultBranch 
 		if exists && owner != thread {
 			// The branch was deleted outside the hub and is being recreated
 			// by a different thread.
-			return set(approve(fmt.Sprintf("%s was created by thread %d", branch, owner)))
+			return set(approve(fmt.Sprintf("%s was created by thread %d", branch, owner)).asking(store.ActionPush, repo, u.Ref))
 		}
 		rd.Create = true
 		return set(allow("create the agent branch " + branch))
@@ -93,9 +98,9 @@ func (p *Policy) pushRef(ctx context.Context, thread int64, repo, defaultBranch 
 	case agent && exists && owner == thread:
 		return set(allow("push to the thread's own branch " + branch))
 	case agent && exists:
-		return set(approve(fmt.Sprintf("%s belongs to thread %d", branch, owner)))
+		return set(approve(fmt.Sprintf("%s belongs to thread %d", branch, owner)).asking(store.ActionPush, repo, u.Ref))
 	}
-	return set(approve(fmt.Sprintf("%s was not created by this thread", branch)))
+	return set(approve(fmt.Sprintf("%s was not created by this thread", branch)).asking(store.ActionPush, repo, u.Ref))
 }
 
 // validRef is a conservative subset of git's ref-name rules: enough to

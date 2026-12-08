@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -71,7 +72,9 @@ func (f *fakeGitHub) Node(_ context.Context, id string) (github.NodeInfo, error)
 	case "R_app":
 		return github.NodeInfo{Repo: "octo/app"}, nil
 	case "PR_bot":
-		return github.NodeInfo{Repo: "octo/app", Author: bot}, nil
+		return github.NodeInfo{Repo: "octo/app", Author: bot, Number: 1}, nil
+	case "PR_human":
+		return github.NodeInfo{Repo: "octo/app", Author: "jcwearn", Number: 2}, nil
 	}
 	return github.NodeInfo{}, errors.New("no such node")
 }
@@ -348,7 +351,7 @@ func TestRefusals(t *testing.T) {
 		{"approve", "POST", "/github/api/repos/octo/app/pulls/2/reviews", `{"event":"APPROVE"}`, "deny", "approving"},
 		{"delete the repo", "DELETE", "/github/api/repos/octo/app", ``, "deny", "repository"},
 		{"delete a branch through the API", "DELETE", "/github/api/repos/octo/app/git/refs/heads/agent/x", ``, "deny", "refs"},
-		{"labels", "POST", "/github/api/repos/octo/app/issues/1/labels", `{"labels":["release:major"]}`, "needs_approval", "needs approval"},
+		{"labels", "POST", "/github/api/repos/octo/app/issues/1/labels", `{"labels":["release:major"]}`, "needs_approval", "approval first"},
 		{"close someone else's PR", "PATCH", "/github/api/repos/octo/app/pulls/2", `{"state":"closed"}`, "needs_approval", "jcwearn"},
 		{"outside the registry", "GET", "/github/api/repos/someone/else", ``, "deny", "registry"},
 		{"bad method", "OPTIONS", "/github/api/repos/octo/app", ``, "deny", "OPTIONS"},
@@ -534,7 +537,7 @@ func TestPushRefused(t *testing.T) {
 		{"force-push to main", []RefUpdate{{shaA, shaB, "refs/heads/main"}}, "default branch"},
 		{"git push --delete", []RefUpdate{{shaA, sha0, "refs/heads/agent/x"}}, "deleting"},
 		{"push a tag", []RefUpdate{{sha0, shaA, "refs/tags/v1"}}, "tags"},
-		{"push to renovate/*", []RefUpdate{{shaA, shaB, "refs/heads/renovate/x"}}, "needs approval"},
+		{"push to renovate/*", []RefUpdate{{shaA, shaB, "refs/heads/renovate/x"}}, "approval first"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -621,7 +624,7 @@ func TestPushCreatesAndOwnsAgentBranch(t *testing.T) {
 	}
 	// And the same branch name in another repo is not this thread's.
 	res = r.push(t, sessionToken, "octo/infra", pushBody("report-status", RefUpdate{shaA, shaB, "refs/heads/agent/new"}), nil)
-	if !strings.Contains(res.body, "needs approval") {
+	if !strings.Contains(res.body, "approval first") {
 		t.Errorf("other repo = %q", res.body)
 	}
 }
@@ -711,5 +714,94 @@ func TestLogsHoldNoTokens(t *testing.T) {
 	}
 	if !strings.Contains(logs, "merging PRs is never allowed") {
 		t.Errorf("refusal not logged:\n%s", logs)
+	}
+}
+
+// grant approves an approval card for thread covering keys, as the relay does
+// when the user allows it.
+func (r *rig) grant(t *testing.T, thread int64, card string, keys ...store.GrantKey) {
+	t.Helper()
+	var reqs []store.ApprovalRequest
+	for _, k := range keys {
+		reqs = append(reqs, store.ApprovalRequest{GrantKey: k, Summary: k.Action + " " + k.Target})
+	}
+	if err := r.st.RequestApprovals(t.Context(), thread, card, reqs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.DecideApprovals(t.Context(), thread, card, true, "me@example.com", 10*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestApprovalGrants: a request that needs approval goes through once with
+// an approval card's grant for exactly it, audited with who approved.
+func TestApprovalGrants(t *testing.T) {
+	r := newRig(t)
+	renovate := store.GrantKey{Action: store.ActionPush, Repo: "octo/app", Target: "refs/heads/renovate/x"}
+
+	// Another thread's grant does nothing for this one.
+	r.grant(t, r.other, "card-other", renovate)
+	push := func() response {
+		return r.push(t, sessionToken, "octo/app", pushBody("report-status", RefUpdate{shaA, shaB, "refs/heads/renovate/x"}), nil)
+	}
+	if res := push(); !strings.Contains(res.body, "approval first") || pushesSent(r) != 0 {
+		t.Fatalf("push with another thread's grant = %q", res.body)
+	}
+
+	r.grant(t, r.thread, "card-1", renovate)
+	if res := push(); res.body != "000eunpack ok\n0000" || pushesSent(r) != 1 {
+		t.Fatalf("granted push = %q", res.body)
+	}
+	a := r.lastAudit(t)
+	if p := payload(t, a); a.Decision != "allow" || !strings.HasPrefix(p["reason"].(string), "approved: ") ||
+		fmt.Sprint(p["approved_by"]) != "[me@example.com]" {
+		t.Errorf("audit = %+v %s", a, a.Payload)
+	}
+	// One request per grant.
+	if res := push(); !strings.Contains(res.body, "approval first") || pushesSent(r) != 1 {
+		t.Errorf("second push = %q", res.body)
+	}
+
+	// A grant for one ref does not cover a push that also needs another.
+	r.grant(t, r.thread, "card-2", renovate)
+	res := r.push(t, sessionToken, "octo/app", pushBody("report-status",
+		RefUpdate{shaA, shaB, "refs/heads/renovate/x"}, RefUpdate{shaA, shaB, "refs/heads/renovate/y"}), nil)
+	if !strings.Contains(res.body, "approval first") || pushesSent(r) != 1 {
+		t.Errorf("push with one of two refs granted = %q", res.body)
+	}
+	// ...and was not spent by that refusal.
+	if res := push(); res.body != "000eunpack ok\n0000" {
+		t.Errorf("grant spent by a refused push: %q", res.body)
+	}
+
+	// REST: labels on #2, and only #2.
+	r.grant(t, r.thread, "card-3", store.GrantKey{Action: store.ActionLabel, Repo: "octo/app", Target: "2"})
+	if res := r.do(t, sessionToken, "POST", "/github/api/repos/octo/app/issues/3/labels", strings.NewReader(`{"labels":["x"]}`), nil); res.code != http.StatusForbidden {
+		t.Errorf("labels on #3 with a grant for #2 = %d", res.code)
+	}
+	if res := r.do(t, sessionToken, "POST", "/github/api/repos/octo/app/issues/2/labels", strings.NewReader(`{"labels":["x"]}`), nil); res.code != http.StatusOK {
+		t.Errorf("granted labels = %d %s", res.code, res.body)
+	}
+
+	// A workflow_dispatch grant covers one dispatch in its repo.
+	r.grant(t, r.thread, "card-4", store.GrantKey{Action: store.ActionWorkflow, Repo: "octo/app"})
+	dispatch := func() int {
+		return r.do(t, sessionToken, "POST", "/github/api/repos/octo/app/actions/workflows/deploy.yml/dispatches", strings.NewReader(`{"ref":"main"}`), nil).code
+	}
+	if c := dispatch(); c != http.StatusOK {
+		t.Errorf("granted dispatch = %d", c)
+	}
+	if c := dispatch(); c != http.StatusForbidden {
+		t.Errorf("second dispatch = %d", c)
+	}
+
+	// GraphQL: closing someone else's PR, by the node's number.
+	r.grant(t, r.thread, "card-5", store.GrantKey{Action: store.ActionClose, Repo: "octo/app", Target: "2"})
+	q := `mutation($id: ID!) { closePullRequest(input: {pullRequestId: $id}) { clientMutationId } }`
+	if res := r.do(t, sessionToken, "POST", "/github/graphql", gqlBody(t, q, map[string]any{"id": "PR_human"}), nil); res.code != http.StatusOK {
+		t.Errorf("granted close = %d %s", res.code, res.body)
+	}
+	if res := r.do(t, sessionToken, "POST", "/github/graphql", gqlBody(t, q, map[string]any{"id": "PR_human"}), nil); res.code != http.StatusForbidden {
+		t.Errorf("second close = %d", res.code)
 	}
 }

@@ -510,6 +510,40 @@ func TestAgentStartedTurnAndControls(t *testing.T) {
 	}
 	live.expect(t, relay.EventPermissionDecision)
 
+	// A card for a GitHub action: what it asks to approve is recorded from
+	// agent-host's frame, and approving the card grants it, audited. An
+	// action with no repo gets no grant.
+	h.up(t, map[string]any{"type": "permission_request", "id": "req-4", "toolName": "Bash", "input": map[string]any{"command": "git push origin renovate/x"},
+		"approvals": []any{
+			map[string]any{"action": "push", "repo": "Octo/App", "target": "refs/heads/renovate/x", "summary": "push to renovate/x in octo/app"},
+			map[string]any{"action": "workflow", "repo": "", "target": "", "summary": "run a workflow"},
+		}})
+	live.expect(t, relay.EventPermissionRequest)
+	key := store.GrantKey{Action: store.ActionPush, Repo: "octo/app", Target: "refs/heads/renovate/x"}
+	if _, ok, _ := r.st.UseGrants(ctx, r.thread.ID, []store.GrantKey{key}); ok {
+		t.Error("granted before the card was answered")
+	}
+	if code, body := r.call(t, http.MethodPost, "/permissions/req-4", `{"allow":true}`); code != http.StatusNoContent {
+		t.Fatalf("approve card = %d %s", code, body)
+	}
+	if f := h.read(t); f["type"] != "permission_decision" || f["id"] != "req-4" || f["allow"] != true {
+		t.Errorf("frame = %v", f)
+	}
+	live.expect(t, relay.EventPermissionDecision)
+	approvals, _ := r.st.AuditForThread(ctx, r.thread.ID)
+	var granted []store.AuditEvent
+	for _, a := range approvals {
+		if a.Kind == "approval" {
+			granted = append(granted, a)
+		}
+	}
+	if len(granted) != 1 || granted[0].Decision != "approve" || granted[0].Actor != "local" || granted[0].Target != "push octo/app refs/heads/renovate/x" {
+		t.Errorf("approval audit rows = %+v", granted)
+	}
+	if _, ok, _ := r.st.UseGrants(ctx, r.thread.ID, []store.GrantKey{key}); !ok {
+		t.Error("the approved card granted nothing")
+	}
+
 	// The mode: the picker stores it and tells the session; the session
 	// reporting a change (leaving plan mode) stores it too.
 	if code, body := r.call(t, http.MethodPatch, "/mode", `{"mode":"plan"}`); code != http.StatusOK || !strings.Contains(body, `"mode":"plan"`) {

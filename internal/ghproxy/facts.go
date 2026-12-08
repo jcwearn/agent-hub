@@ -21,6 +21,7 @@ type GitHub interface {
 type Store interface {
 	AgentRefOwner(ctx context.Context, repo, ref string) (threadID int64, ok bool, err error)
 	RecordAgentRef(ctx context.Context, repo, ref string, threadID int64) error
+	UseGrants(ctx context.Context, threadID int64, keys []store.GrantKey) ([]store.Approval, bool, error)
 	Audit(ctx context.Context, e store.AuditEvent) (store.AuditEvent, error)
 }
 
@@ -41,7 +42,7 @@ func (f liveFacts) Author(ctx context.Context, repo string, n int) (string, erro
 
 func (f liveFacts) Node(ctx context.Context, id string) (Node, error) {
 	n, err := f.gh.Node(ctx, id)
-	return Node{Repo: n.Repo, Author: n.Author}, err
+	return Node{Repo: n.Repo, Author: n.Author, Number: n.Number}, err
 }
 
 func (f liveFacts) RefOwner(ctx context.Context, repo, ref string) (thread int64, ok bool, err error) {

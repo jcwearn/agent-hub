@@ -1,14 +1,6 @@
-import {
-  CircleAlert,
-  FilePen,
-  FilePlus,
-  FileText,
-  LoaderCircle,
-  Search,
-  Terminal,
-  Wrench,
-} from 'lucide-react'
+import { CircleAlert, LoaderCircle, Wrench } from 'lucide-react'
 import type { ToolResult } from '@/lib/transcript'
+import { icons, summary } from './steps'
 
 type Input = Record<string, unknown>
 
@@ -51,34 +43,6 @@ export function ToolCard({
       </div>
     </details>
   )
-}
-
-const icons: Record<string, typeof Wrench> = {
-  Bash: Terminal,
-  Read: FileText,
-  Edit: FilePen,
-  MultiEdit: FilePen,
-  Write: FilePlus,
-  Grep: Search,
-  Glob: Search,
-}
-
-/** The one-line gist of a call. */
-function summary(name: string, input: Input): string {
-  switch (name) {
-    case 'Bash':
-      return str(input.description) || str(input.command)
-    case 'Read':
-    case 'Edit':
-    case 'MultiEdit':
-    case 'Write':
-      return str(input.file_path)
-    case 'Grep':
-    case 'Glob':
-      return str(input.pattern)
-    default:
-      return ''
-  }
 }
 
 function Body({ name, input, result }: { name: string; input: Input; result?: ToolResult }) {

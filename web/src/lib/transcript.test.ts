@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  activity,
   emptyTranscript,
   reduce,
   type Action,
@@ -380,5 +381,56 @@ describe('transcript', () => {
     expect(t.workspace.repos.map((r) => r.error)).toEqual(['', 'clone failed'])
     expect(t.workspace.skills).toEqual([])
     expect(t.items).toEqual([])
+  })
+})
+
+describe('activity', () => {
+  const started = () => ev('turn_started', { id: 1, startedBy: 'user' })
+  const toolUse = (id: string, name: string) =>
+    ev('sdk', {
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', id, name, input: {} }] },
+    })
+  const toolResult = (id: string) =>
+    ev('sdk', {
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] },
+    })
+
+  it('is null with no turn, and Thinking at its start', () => {
+    seq = 0
+    expect(activity(fold())).toBeNull()
+    const t = fold(started())
+    expect(activity(t)).toBe('Thinking')
+    expect(t.turnStartedAt).toBe('2026-12-07T12:00:00Z')
+  })
+
+  it('names the running tool, then Writing while text streams', () => {
+    seq = 0
+    let t = fold(started(), toolUse('a', 'Bash'))
+    expect(activity(t)).toBe('Running a command')
+    t = fold(started(), toolUse('a', 'mcp__x__y'))
+    expect(activity(t)).toBe('Using mcp__x__y')
+    t = reduce(reduce(t, toolResult('a')), deltaText('Done'))
+    expect(activity(t)).toBe('Writing')
+  })
+
+  it('waits for the user while a card is open, and clears when the turn ends', () => {
+    seq = 0
+    let t = fold(started(), ev('permission_request', { id: 'p1', toolName: 'Bash', input: {} }))
+    expect(activity(t)).toBe('Waiting for you')
+    t = reduce(t, ev('turn_ended', { id: 1, status: 'completed' }))
+    expect(activity(t)).toBeNull()
+    expect(t.turnStartedAt).toBeUndefined()
+  })
+
+  it('ignores an unanswered handoff from before the last message', () => {
+    seq = 0
+    const t = fold(
+      ev('user_action', { id: 'h1', title: 'x', why: '', commands: [], expected: '' }),
+      ev('user_message', { id: 2, text: 'moving on', createdBy: 'u' }),
+      started(),
+    )
+    expect(activity(t)).toBe('Thinking')
   })
 })

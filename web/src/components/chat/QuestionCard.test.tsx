@@ -43,26 +43,63 @@ const body = (m: ReturnType<typeof stubFetch>) =>
   JSON.parse((m.mock.calls.at(-1) as unknown as [string, RequestInit])[1].body as string)
 
 describe('QuestionCard', () => {
-  it('sends answers keyed by question text, multi-select joined and Other typed', async () => {
+  it('asks one question at a time, then submits from a summary', async () => {
     const fetchMock = stubFetch()
     render(<QuestionCard threadId={3} item={ask} />)
-    const submit = screen.getByRole('button', { name: 'Submit' }) as HTMLButtonElement
-    expect(submit.disabled).toBe(true)
+    expect(screen.getByText('Question 1 of 2')).toBeTruthy()
+    expect(screen.queryByText('Which targets?')).toBeNull()
 
+    // A single choice moves straight on.
     await userEvent.click(screen.getByRole('radio', { name: /date-fns/ }))
-    expect(screen.getByText('import { format } from "date-fns"')).toBeTruthy()
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy()
+
+    // Several choices, and Other, take Next.
+    const next = screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement
+    expect(next.disabled).toBe(true)
     await userEvent.click(screen.getByRole('checkbox', { name: /web/ }))
     await userEvent.type(
       screen.getByRole('textbox', { name: 'Other answer to: Which targets?' }),
       'deno',
     )
-    expect(submit.disabled).toBe(false)
-    await userEvent.click(submit)
+    await userEvent.click(next)
+
+    expect(screen.getByText('Your answers')).toBeTruthy()
+    expect(screen.getByText('web, deno')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }))
     expect(fetchMock).toHaveBeenCalledWith('/api/threads/3/permissions/q-1', expect.anything())
     expect(body(fetchMock)).toEqual({
       allow: true,
       answers: { 'Which library?': 'date-fns', 'Which targets?': 'web, deno' },
     })
+  })
+
+  it('goes back, and a summary answer reopens its question', async () => {
+    render(<QuestionCard threadId={3} item={ask} />)
+    await userEvent.click(screen.getByRole('radio', { name: /luxon/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByText('Question 1 of 2')).toBeTruthy()
+    // The earlier pick is kept.
+    expect((screen.getByRole('radio', { name: /luxon/ }) as HTMLInputElement).checked).toBe(true)
+
+    // Kept as it was: Next moves on.
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /node/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Change the answer to: Which library?' }),
+    )
+    expect(screen.getByText('Question 1 of 2')).toBeTruthy()
+  })
+
+  it('shows the picked option preview', async () => {
+    render(
+      <QuestionCard
+        threadId={3}
+        item={{ ...ask, input: { questions: [ask.input.questions[0]] } }}
+      />,
+    )
+    await userEvent.click(screen.getByRole('radio', { name: /date-fns/ }))
+    expect(screen.getByText('import { format } from "date-fns"')).toBeTruthy()
   })
 
   it('a single-select question takes one answer, Other replacing an option', async () => {

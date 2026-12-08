@@ -84,7 +84,7 @@ session pod (1 per thread) ──outbound WebSocket──> controller
     - adds `@<repo>/CLAUDE.md` to the generated `/workspace/CLAUDE.md`. Imports load only at session start, so adding a repo mid-thread restarts the SDK query with `resume`: a few seconds, no pod restart.
   - Branches and PRs are tracked per repo: `threads` ↔ `thread_repos(repo, branch, pr_number)`. The thread header shows repo chips with each repo's branch and PR status.
   - The github-proxy policy applies per repo, so an agent branch in repo A grants nothing in repo B.
-  - Multi-agent (Phase 7) is for *parallelism*, not for spanning repos.
+  - Multi-agent (Phase 8) is for *parallelism*, not for spanning repos.
 - **Auth**:
   - UI: Pocket ID OIDC through an Envoy `SecurityPolicy` (copy `apps/alert-agent/securitypolicy.yaml`), plus `X-Auth-Email` checked against an allowlist in the app, which fails closed. Add CSRF/cross-origin protection and a strict CSP, as medic does.
   - Pod → controller: per-session bearer token, stored hashed.
@@ -111,7 +111,7 @@ Enforcement is layered. The platform layers are the security boundary; Claude Co
 
 ## Human-in-the-loop: approvals, handoffs, secrets
 
-Every "the agent needs me" moment falls into one of three tiers. Each appears as an inline card in the thread, raises an ntfy push (Phase 6), and is written to the audit log.
+Every "the agent needs me" moment falls into one of three tiers. Each appears as an inline card in the thread, raises an ntfy push (Phase 7), and is written to the audit log.
 
 1. **Approve.** This covers the "Needs in-UI approval" column of the capability table. It is asked *before* the command runs (decided 2026-12-07):
    - agent-host's PreToolUse hook recognises the action (a push to a branch that isn't `agent/*`, labels, `workflow_dispatch`, closing someone else's PR or issue) and forces a permission card that says what will happen on GitHub, e.g. "push to `renovate/x` in k3s-cluster".
@@ -371,7 +371,7 @@ Decisions (2026-12-07):
 - **New dependency:** `github.com/vektah/gqlparser/v2` (parser only) finds every mutation field in a GraphQL request, through aliases, fragments and multiple operations. The rate limiter is a small hand-written token bucket, so it needs no dependency.
 - **Registry for now:** the repos the App is installed on (`GET /installation/repositories`, refreshed periodically). It's installed on exactly the Renovate repos. Syncing from renovate.json and cross-checking come with `@repo` in Phase 4.
 - **The "Needs in-UI approval" column:** the policy returns `approve`. Until Phase 4 adds the cards, the proxy refuses those requests with "needs in-UI approval" and audits them as `needs_approval`.
-- **ExternalSecret push checks** (the cross-namespace row) stay in Phase 5. In Phase 3, pushes reach only the agent's own `agent/*` branches, which I review in a PR anyway.
+- **ExternalSecret push checks** (the cross-namespace row) stay in Phase 6. In Phase 3, pushes reach only the agent's own `agent/*` branches, which I review in a PR anyway.
 - **Rulesets on public repos only.** On GitHub Free the API refuses rulesets and branch protection on private repos, and 11 of the registry's 20 repos are private. On those, the proxy and the App's lack of `administration` are the only guards.
 - **`managedSettings` is restrictive-only:** the SDK drops keys that would widen policy. Deny rules go there; `autoMode` and plugins go in the flag-tier `settings` option.
 - **The read-only cluster view is in Phase 3:**
@@ -744,28 +744,102 @@ Steps, in order: 4.0 to 4.9 in agent-hub, one PR each. K1 follows the 4.4 releas
 - A handoff card answered with output, which the agent then uses.
 - An attached image is read by the agent, and the diff view shows the agent's uncommitted change.
 
-### Phase 5: Secret handoff
+### Phase 5: UI/UX, a calmer, Claude-web-like chat
+Goal: the chat should feel like claude.ai's web app: a centred reading column, a rounded composer with the model and mode under it, quiet chrome, and one thing at a time. Today the top bar spends space on settings that rarely change, questions arrive as one block, nothing shows the agent is working, and the message box doesn't grow.
+
+Decisions (2026-12-08, with the owner):
+- **Order:** this comes before secret handoff, which moved to Phase 6. The secret breakdown already drafted in an agent-hub thread is renumbered to 6.x when it resumes.
+- **Mobile:** the mobile layout pass, screenshots and PWA manifest move here from the old audit phase.
+- **Screenshots first:** a no-backend preview of each UI state, captured at phone and desktop widths, so every later step can be checked by eye and by an agent. Playwright is a new dev dependency and is asked about at 5.1.
+- **Builder:** built from a local session that can check each step in a browser.
+
+Steps (agent-hub; code PRs `release:minor`, docs PRs `release:skip`):
+
+#### 5.0 Docs
+- This section, the renumbering of later phases, and progress.md.
+
+#### 5.1 UI preview and screenshots
+- A `web/src/preview/` route, built in dev and the preview build only and never served by the controller. It renders named states from fixture transcripts with no backend:
+  - an empty thread
+  - streaming
+  - working with a tool running
+  - questions, a plan card, a permission card, a handoff card
+  - the files panel
+  - a long composer
+- Fixtures are built with `reduce`/`emptyTranscript` from `web/src/lib/transcript.ts`, as its tests do.
+- `make screenshots` (`scripts/ui-screenshots.sh`) captures each state at 390×844 and 1280×800 into an ignored `web/screenshots/`.
+- Acceptance: every state at both sizes. From here on, each UI PR lists the states it changed.
+
+#### 5.2 Shell and composer
+- **Header:** one slim row with the drawer button (on a phone), the title (rename stays), a status dot with the state as a tooltip, the Files icon, and a "⋯" menu with Stop session and plan usage. Repo chips sit in the row on desktop and wrap under it on a phone.
+- **Composer card:**
+  - Rounded and centred, at the transcript's width.
+  - The textarea grows with its content up to about 40% of the viewport, then scrolls.
+  - "+" opens attach. The send arrow sits inside the card and becomes a square Stop while a turn runs. Queue and Interrupt-and-send move to a small menu.
+  - Model and mode sit under the card as quiet text buttons.
+- **Transcript:** a centred `max-w-3xl` column. Assistant text without a bubble; user messages in a subtle bubble.
+- **New thread:** a centred greeting with the composer under it, until the first message.
+- The header-hiding added for phones goes if the slimmer header makes it unnecessary.
+- Acceptance: RTL tests that the moved pickers still PATCH, Stop interrupts, the box grows and "+" attaches; screenshots.
+
+#### 5.3 Working indicator and tool steps
+- While a turn runs, the transcript ends with "Working", the current activity ("Running Bash", "Waiting for you" while a card is open) and the elapsed time, derived in `transcript.ts`.
+- Consecutive tool calls between two texts fold into one "Ran N steps" row that expands. A failed step keeps its group open and marked.
+- Acceptance: reducer tests for the activity, RTL for folding and failure, and screenshots.
+
+#### 5.4 Cards, one thing at a time
+- **QuestionCard as a stepper:**
+  - "Question 1 of 3", one question at a time.
+  - A single-select pick advances; multi-select and Other use Next. Back is available.
+  - It ends with a summary and Submit. The POST body is unchanged.
+  - "Reply in chat instead" stays.
+- **Compact cards:** plan, permission and handoff cards show a short head and the first lines, with "Show all". Their actions stay visible. Decided cards shrink to one line.
+- Acceptance: RTL for stepping, back, multi-select, an unchanged submit body, and compact or expanded cards; screenshots.
+
+#### 5.5 Automatic thread titles
+- A thread still titled "New thread" gets a title from its first user message:
+  - without `@repo` or `/command` tokens and markdown
+  - the first sentence, at most 60 characters on a word boundary
+- A manual rename always wins.
+- Acceptance: table tests for the title function, a store test that a rename isn't overwritten, and a chat test that only the first message titles the thread.
+
+#### 5.6 Mobile pass and polish
+- Every preview state reviewed at 390px: tap targets of at least 40px, the composer with the keyboard up, the files panel, long code and tables.
+- The PWA manifest and icons.
+- Acceptance: the screenshot set reviewed with the owner, and a phone check.
+
+#### K1 Deploy (k3s-cluster; after the 5.6 release)
+- Both image digests, and nothing else expected. Interim deploys on request.
+
+Acceptance (live, in Chrome and on the phone):
+- The header is one slim row, and model and mode change from under the composer.
+- A long message grows the box. Send becomes Stop while the agent works, and Stop interrupts.
+- A running turn always shows "Working" with its activity, and tool runs are folded.
+- A 3-question AskUserQuestion is answered one question at a time, and the agent receives all three answers.
+- A new thread is titled from its first message.
+
+### Phase 6: Secret handoff
 - Small: `request_secret` MCP tool, the ExternalSecret checks (keys match `remoteRef`s, store, namespace prefix), the secret card, the cross-namespace approval, post-merge `SecretSynced` reporting, and audit metadata. Replaces the earlier in-UI `sops --encrypt` design, which k3s-cluster's move to Bitwarden made obsolete.
 - Acceptance:
   - An agent adding a new app to k3s-cluster writes the ExternalSecret and raises a card; I create the values in Bitwarden from my phone; after merge the agent reports the ExternalSecret `SecretSynced`.
   - An ExternalSecret reading `shared.*`, another namespace's key, or `bitwarden-cloudflare` raises an approval card and stays blocked until I decide.
   - A test proves the secret API accepts no value field.
 
-### Phase 6: Audit and mobile polish
+### Phase 7: Audit and notifications
 - An audit log page with filters (thread, repo, kind, decision, date), a per-thread timeline, and JSON export. Structured logs also go to Loki.
 - ntfy notifications.
-- PWA manifest, a mobile layout pass, and headless-Chrome screenshots of each UI state in mobile and desktop viewports (adapted from medic's `ui-preview` and `scripts/ui-screenshots.sh`).
+- (The PWA manifest, mobile layout pass and UI screenshots moved to Phase 5.)
 - Acceptance: any agent action can be traced from the audit page to its turn and transcript.
 
-### Phase 7: Multi-agent orchestration
+### Phase 8: Multi-agent orchestration
 - The lead agent gets MCP tools `spawn_worker(repo, task)`, `send_to_worker`, `wait_for_workers` and `get_worker_result`. Each worker is a child thread with its own pod and PVC, visible and steerable in the UI. Workers report back through the controller.
 - Caps on worker count and depth; workers inherit the capability policy.
 - Acceptance: a cross-repo task (for example "bump X in repo A and update its consumer in repo B") completes with two workers and a lead summary.
 
 ### Later phases (not planned in detail yet)
-- **8. Webhooks:** a public `/webhooks/github` endpoint via a Tailscale Funnel ingress (the same pattern as the Flux webhook), HMAC-verified. Automatic PR review on tracked repos, guided by a per-repo review guide (e.g. `.claude/review.md`).
-- **9. Scheduled tasks:** cron automations, starting with the job-search skill. This needs the jobspy/jobsync MCPs to be reachable from pods.
-- **10. Renovate CI fixer:** investigate Renovate PRs with failing CI and push fixes to the `renovate/*` branch, pre-approved for that automation.
+- **9. Webhooks:** a public `/webhooks/github` endpoint via a Tailscale Funnel ingress (the same pattern as the Flux webhook), HMAC-verified. Automatic PR review on tracked repos, guided by a per-repo review guide (e.g. `.claude/review.md`).
+- **10. Scheduled tasks:** cron automations, starting with the job-search skill. This needs the jobspy/jobsync MCPs to be reachable from pods.
+- **11. Renovate CI fixer:** investigate Renovate PRs with failing CI and push fixes to the `renovate/*` branch, pre-approved for that automation.
 
 ## Process notes
 - At implementation start, copy this plan into the new repo as `docs/plans/agent-hub/plan.md` with a `progress.md`, per your planning rules. Mirror the k3s-cluster parts into `k3s-cluster/docs/plans/`.

@@ -39,6 +39,8 @@ const (
 	EventPolicyDenied = "policy_denied"
 	// EventUserAction is a handoff card the agent raised.
 	EventUserAction = "user_action"
+	// EventWorkspace is the thread's repos as agent-host checked them out.
+	EventWorkspace = "workspace"
 	// EventAgentError is the SDK session failing; the pod exits after it.
 	EventAgentError = "agent_error"
 )
@@ -72,6 +74,7 @@ type Store interface {
 	RequestApprovals(ctx context.Context, threadID int64, requestID string, reqs []store.ApprovalRequest) error
 	DecideApprovals(ctx context.Context, threadID int64, requestID string, approve bool, by string, ttl time.Duration) ([]store.Approval, error)
 	QueuedMessages(ctx context.Context, threadID int64) ([]store.Message, error)
+	ThreadRepos(ctx context.Context, threadID int64) ([]string, error)
 	MarkMessageDelivered(ctx context.Context, threadID, id int64) (*store.Event, error)
 	RunningTurn(ctx context.Context, threadID int64) (store.Turn, error)
 	StartTurn(ctx context.Context, sessionID int64, startedBy string) (store.Turn, store.Event, error)
@@ -188,7 +191,18 @@ func (c *conn) serve(ctx context.Context) error {
 	defer c.r.unregister(c)
 
 	// Registered first, so a message queued from now on is also sent by the
-	// API; agent-host ignores a message id it has already queued.
+	// API; agent-host ignores a message id it has already queued. The
+	// thread's repos go first, so a message that names one finds it checked
+	// out.
+	repos, err := c.r.store.ThreadRepos(ctx, c.sess.ThreadID)
+	if err != nil {
+		return err
+	}
+	if len(repos) > 0 {
+		if err := c.write(ctx, checkoutFrame{Type: "checkout", Repos: repos}); err != nil {
+			return err
+		}
+	}
 	queued, err := c.r.store.QueuedMessages(ctx, c.sess.ThreadID)
 	if err != nil {
 		return err
@@ -268,6 +282,8 @@ func (c *conn) handle(ctx context.Context, f up) error {
 			err = c.permissionRequest(ctx, f)
 		case "user_action":
 			err = c.userAction(ctx, f)
+		case "workspace":
+			err = c.event(ctx, f.Seq, EventWorkspace, map[string]any{"repos": f.Repos, "skills": f.Skills})
 		case "policy_denied":
 			err = c.policyDenied(ctx, f)
 		case "error":
@@ -601,6 +617,12 @@ func (r *Relay) send(ctx context.Context, threadID int64, frame any) error {
 // SendUser passes a queued message to the thread's agent-host.
 func (r *Relay) SendUser(ctx context.Context, threadID int64, m store.Message) error {
 	return r.send(ctx, threadID, userFrame{Type: "user", MessageID: m.ID, Text: m.Text})
+}
+
+// Checkout has the thread's agent-host check out repos (owner/name). Send it
+// before the message that names them.
+func (r *Relay) Checkout(ctx context.Context, threadID int64, repos []string) error {
+	return r.send(ctx, threadID, checkoutFrame{Type: "checkout", Repos: repos})
 }
 
 // Interrupt stops the thread's running turn.

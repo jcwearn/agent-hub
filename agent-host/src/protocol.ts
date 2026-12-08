@@ -106,6 +106,17 @@ export interface UserActionFrame {
   expected: string
 }
 
+/** The thread's repos as checked out in the workspace, and the skills linked
+ * from them, after each checkout. */
+export interface WorkspaceFrame {
+  type: 'workspace'
+  seq: number
+  /** dir is '' and error says why when a repo could not be checked out. */
+  repos: { repo: string; dir: string; error: string }[]
+  /** name is what the agent calls the skill: <repo dir>-<skill dir>. */
+  skills: { name: string; repo: string; description: string }[]
+}
+
 /** The SDK session failed; agent-host exits after sending it. */
 export interface ErrorFrame {
   type: 'error'
@@ -122,6 +133,7 @@ export type UpFrame =
   | PermissionRequestFrame
   | PolicyDeniedFrame
   | UserActionFrame
+  | WorkspaceFrame
   | ErrorFrame
 export type SequencedUpFrame = Extract<UpFrame, { seq: number }>
 
@@ -142,6 +154,13 @@ export interface UserFrame {
   type: 'user'
   messageId: number
   text: string
+}
+
+/** Repos (owner/name) to check out into the workspace: before the message
+ * that named them, and all of the thread's after each hello. */
+export interface CheckoutFrame {
+  type: 'checkout'
+  repos: string[]
 }
 
 export interface InterruptFrame {
@@ -182,6 +201,7 @@ export type DownFrame =
   | WelcomeFrame
   | AckFrame
   | UserFrame
+  | CheckoutFrame
   | InterruptFrame
   | StopTaskFrame
   | SetModelFrame
@@ -189,6 +209,11 @@ export type DownFrame =
   | PermissionDecisionFrame
 
 const modes = new Set(['default', 'acceptEdits', 'plan'])
+
+const isRepo = (v: unknown): boolean =>
+  typeof v === 'string' &&
+  /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(v) &&
+  v.split('/').every((p) => p !== '.' && p !== '..')
 
 const isAnswers = (v: unknown): boolean =>
   typeof v === 'object' &&
@@ -210,6 +235,8 @@ export function parseDown(raw: string): DownFrame {
         return isInt(r.seq)
       case 'user':
         return isInt(r.messageId) && typeof r.text === 'string'
+      case 'checkout':
+        return Array.isArray(r.repos) && r.repos.every(isRepo)
       case 'interrupt':
         return true
       case 'stop_task':

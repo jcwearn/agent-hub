@@ -346,6 +346,15 @@ func TestRegistryRefresh(t *testing.T) {
 	if _, ok := r.Lookup("octo/repo-230"); ok {
 		t.Error("found a repo the App is not installed on")
 	}
+	if list := r.List(); len(list) != 230 || list[0].FullName != "octo/Repo-0" || list[1].FullName != "octo/Repo-1" {
+		t.Errorf("List starts %+v", list[:2])
+	}
+	if repo, ok := r.Resolve("REPO-12"); !ok || repo.FullName != "octo/Repo-12" {
+		t.Errorf("Resolve by name = %+v, %v", repo, ok)
+	}
+	if _, ok := r.Resolve("repo-999"); ok {
+		t.Error("resolved a repo the App is not installed on")
+	}
 
 	// The listing token can read metadata and nothing else.
 	body := h.gh.lastRequest()
@@ -438,5 +447,22 @@ func TestLogsHoldNoSecrets(t *testing.T) {
 	}
 	if !strings.Contains(out, "GitHub App key reloaded") || !strings.Contains(out, "GitHub registry refreshed") {
 		t.Errorf("expected log lines missing:\n%s", out)
+	}
+}
+
+func TestRegistryResolveAmbiguous(t *testing.T) {
+	r := &Registry{repos: map[string]Repo{
+		"octo/app":  {FullName: "octo/app"},
+		"other/app": {FullName: "other/app"},
+		"octo/docs": {FullName: "octo/docs"},
+	}, loaded: true}
+	if _, ok := r.Resolve("app"); ok {
+		t.Error("resolved a name two owners share")
+	}
+	if repo, ok := r.Resolve("other/APP"); !ok || repo.FullName != "other/app" {
+		t.Errorf("Resolve by full name = %+v, %v", repo, ok)
+	}
+	if repo, ok := r.Resolve("docs"); !ok || repo.FullName != "octo/docs" {
+		t.Errorf("Resolve(docs) = %+v, %v", repo, ok)
 	}
 }

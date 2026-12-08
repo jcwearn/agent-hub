@@ -68,5 +68,14 @@
     "commands": ["kubectl apply -f crd.yaml"],
     "expected": "customresourcedefinition created"
   },
-  { "type": "error", "seq": 7, "message": "the SDK session ended" }
+  {
+    "type": "workspace",
+    "seq": 7,
+    "repos": [
+      { "repo": "octo/app", "dir": "app", "error": "" },
+      { "repo": "octo/infra", "dir": "", "error": "git clone failed: repository not found" }
+    ],
+    "skills": [{ "name": "app-deploy", "repo": "octo/app", "description": "Deploys the app" }]
+  },
+  { "type": "error", "seq": 8, "message": "the SDK session ended" }
 ]

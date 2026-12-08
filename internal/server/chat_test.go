@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/jcwearn/agent-hub/internal/broker"
+	"github.com/jcwearn/agent-hub/internal/github"
 	"github.com/jcwearn/agent-hub/internal/relay"
 	"github.com/jcwearn/agent-hub/internal/sessions"
 	"github.com/jcwearn/agent-hub/internal/store"
@@ -68,10 +69,29 @@ func (f *fakeSessions) Stop(ctx context.Context, threadID int64, _ string) error
 	return err
 }
 
+// fakeRepos is a registry with a fixed list.
+type fakeRepos []github.Repo
+
+func (f fakeRepos) List() []github.Repo { return f }
+
+func (f fakeRepos) Resolve(name string) (github.Repo, bool) {
+	for _, r := range f {
+		_, short, _ := strings.Cut(r.FullName, "/")
+		if strings.EqualFold(r.FullName, name) || strings.EqualFold(short, name) {
+			return r, true
+		}
+	}
+	return github.Repo{}, false
+}
+
+var testRepos = fakeRepos{{FullName: "octo/App", DefaultBranch: "main"}, {FullName: "octo/infra", DefaultBranch: "trunk", Private: true}}
+
 type chatRig struct {
 	st       *store.Store
 	sessions *fakeSessions
+	chat     *Chat
 	ui       string
+	host     string
 	hostURL  string
 	thread   store.Thread
 }
@@ -95,15 +115,16 @@ func newChatRig(t *testing.T) *chatRig {
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /session/ws", rel)
+	mux.Handle("POST /session/repos", relay.AddRepo(st, testRepos))
 	host := startServer(t, sessions.Authenticate(st, func(int64) {}, mux))
-	chat := &Chat{Store: st, Sessions: fs, Agents: rel, Broker: b, PingEvery: 100 * time.Millisecond}
+	chat := &Chat{Store: st, Sessions: fs, Agents: rel, Broker: b, Repos: testRepos, PingEvery: 100 * time.Millisecond}
 	ui := startServer(t, New(st, Options{Chat: chat}, testUI).Handler())
 
 	th, err := st.CreateThread(t.Context(), "chat", "me")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &chatRig{st: st, sessions: fs, ui: ui, hostURL: "ws" + strings.TrimPrefix(host, "http") + "/session/ws", thread: th}
+	return &chatRig{st: st, sessions: fs, chat: chat, ui: ui, host: host, hostURL: "ws" + strings.TrimPrefix(host, "http") + "/session/ws", thread: th}
 }
 
 func (r *chatRig) path(suffix string) string {
@@ -743,5 +764,107 @@ func TestHandoff(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Target != "card-1" || rows[0].Decision != "output" || rows[0].Actor != "local" {
 		t.Errorf("handoff audit = %+v", rows)
+	}
+}
+
+func TestRepos(t *testing.T) {
+	r := newChatRig(t)
+	ctx := t.Context()
+
+	resp, err := http.Get(r.ui + "/api/repos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []github.Repo
+	_ = json.NewDecoder(resp.Body).Decode(&listed)
+	_ = resp.Body.Close()
+	if len(listed) != 2 || listed[1].FullName != "octo/infra" || listed[1].DefaultBranch != "trunk" || !listed[1].Private {
+		t.Errorf("GET /api/repos = %+v", listed)
+	}
+
+	for _, body := range []string{
+		`{"clientId":"11111111-1111-4111-8111-111111111111","text":"hi","repos":["octo/nope"]}`,
+		`{"clientId":"11111111-1111-4111-8111-111111111111","text":"hi","repos":["a","b","c","d","e","f","g","h","i","j","k"]}`,
+	} {
+		if code, resp := r.call(t, http.MethodPost, "/messages", body); code != http.StatusUnprocessableEntity {
+			t.Errorf("%s = %d %s", body, code, resp)
+		}
+	}
+
+	// Named before the host connects: hello sends the repos, then the
+	// message.
+	msg := `{"clientId":"22222222-2222-4222-8222-222222222222","text":"look at @app","repos":["app"]}`
+	if code, body := r.call(t, http.MethodPost, "/messages", msg); code != http.StatusAccepted {
+		t.Fatalf("message = %d %s", code, body)
+	}
+	h := r.connect(t, 0)
+	if f := h.read(t); f["type"] != "checkout" || fmt.Sprint(f["repos"]) != "[octo/App]" {
+		t.Fatalf("first frame after welcome = %v", f)
+	}
+	if f := h.read(t); f["type"] != "user" {
+		t.Fatalf("then %v", f)
+	}
+
+	// Named while it is connected: only the new repo, before the message.
+	msg = `{"clientId":"33333333-3333-4333-8333-333333333333","text":"and infra","repos":["octo/App","OCTO/INFRA"]}`
+	if code, body := r.call(t, http.MethodPost, "/messages", msg); code != http.StatusAccepted {
+		t.Fatalf("message = %d %s", code, body)
+	}
+	if f := h.read(t); f["type"] != "checkout" || fmt.Sprint(f["repos"]) != "[octo/infra]" {
+		t.Fatalf("checkout = %v", f)
+	}
+	if f := h.read(t); f["type"] != "user" || f["text"] != "and infra" {
+		t.Fatalf("then %v", f)
+	}
+	if repos, _ := r.st.ThreadRepos(ctx, r.thread.ID); fmt.Sprint(repos) != "[octo/App octo/infra]" {
+		t.Errorf("thread repos = %v", repos)
+	}
+
+	// The agent adds one itself.
+	add := func(body string) (int, map[string]string) {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, r.host+"/session/repos", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+hostToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var out map[string]string
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+	if code, out := add(`{"name":"octo/missing"}`); code != http.StatusNotFound || !strings.Contains(out["error"], "octo/missing") {
+		t.Errorf("unknown repo = %d %v", code, out)
+	}
+	if code, out := add(`{}`); code != http.StatusBadRequest {
+		t.Errorf("no name = %d %v", code, out)
+	}
+	if code, out := add(`{"name":"INFRA"}`); code != http.StatusOK || out["repo"] != "octo/infra" || out["defaultBranch"] != "trunk" {
+		t.Errorf("add infra = %d %v", code, out)
+	}
+
+	// The host reports the workspace.
+	live := r.subscribe(t, "")
+	h.up(t, map[string]any{"type": "workspace",
+		"repos":  []map[string]string{{"repo": "octo/App", "dir": "App", "error": ""}, {"repo": "octo/infra", "dir": "", "error": "clone failed"}},
+		"skills": []map[string]string{{"name": "App-deploy", "repo": "octo/App", "description": "Deploys"}}})
+	var ws struct {
+		Repos  []struct{ Repo, Dir, Error string }
+		Skills []struct{ Name, Repo, Description string }
+	}
+	e := live.next(t)
+	for e.kind() != relay.EventWorkspace {
+		e = live.next(t)
+	}
+	_ = json.Unmarshal(e.stored().Payload, &ws)
+	if len(ws.Repos) != 2 || ws.Repos[1].Error != "clone failed" || len(ws.Skills) != 1 || ws.Skills[0].Name != "App-deploy" {
+		t.Errorf("workspace event = %+v", ws)
+	}
+
+	// Without a GitHub App no message can name a repo.
+	r.chat.Repos = nil
+	msg = `{"clientId":"44444444-4444-4444-8444-444444444444","text":"hi","repos":["app"]}`
+	if code, _ := r.call(t, http.MethodPost, "/messages", msg); code != http.StatusUnprocessableEntity {
+		t.Errorf("no registry = %d", code)
 	}
 }

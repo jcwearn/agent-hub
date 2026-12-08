@@ -7,21 +7,30 @@ import type {
   SDKUserMessage,
   query,
 } from '@anthropic-ai/claude-agent-sdk'
-import { type Git, Host, repoFromURL, resolveApprovals } from './host.ts'
+import { type Git, Host, type HostOptions, repoFromURL, resolveApprovals } from './host.ts'
+import type { Checkout } from './workspace.ts'
 import type { Outgoing } from './relay.ts'
 
 /** A stand-in for the SDK: the test pushes messages out and pulls prompts in. */
 class FakeQuery {
   calls: string[] = []
   options!: Options
+  /** Every query's options, in order: a restart makes a second. */
+  started: Options[] = []
   prompt!: AsyncIterator<SDKUserMessage>
   #out: (SDKMessage | null)[] = []
   #wake: (() => void) | null = null
 
   query = ((params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
     this.options = params.options
+    this.started.push(params.options)
     this.prompt = params.prompt[Symbol.asyncIterator]()
     return {
+      close: () => {
+        this.calls.push('close')
+        this.end()
+      },
+      reloadSkills: async () => void this.calls.push('reloadSkills'),
       [Symbol.asyncIterator]: () => this.#stream(),
       interrupt: async () => void this.calls.push('interrupt'),
       stopTask: async (id: string) => void this.calls.push(`stopTask ${id}`),
@@ -55,7 +64,7 @@ class FakeQuery {
   }
 }
 
-function harness(resume?: string, git?: Git) {
+function harness(resume?: string, git?: Git, extra: Partial<HostOptions> = {}) {
   const fake = new FakeQuery()
   const sent: Outgoing[] = []
   const saved: string[] = []
@@ -67,6 +76,7 @@ function harness(resume?: string, git?: Git) {
     saveSessionId: (id) => saved.push(id),
     git,
     log: () => {},
+    ...extra,
   })
   const done = host.run()
   return { fake, host, sent, saved, done }
@@ -566,4 +576,106 @@ test('a GitHub action that needs approval is asked about first, and its card nam
   }
   assert.equal(again.approvals, undefined)
   fake.end()
+})
+
+/** A workspace whose checkouts finish when the test says. */
+function fakeWorkspace() {
+  const pending: { repos: string[]; done: (c: Checkout) => void }[] = []
+  return {
+    pending,
+    checkout: (repos: string[]) => new Promise<Checkout>((done) => pending.push({ repos, done })),
+  }
+}
+
+const checkedOut = (claudeMdChanged: boolean): Checkout => ({
+  repos: [{ repo: 'octo/app', dir: 'app', error: '' }],
+  skills: [{ name: 'app-deploy', repo: 'octo/app', description: 'Deploys' }],
+  claudeMdChanged,
+})
+
+const content = (m: IteratorResult<SDKUserMessage>) =>
+  (m.value as { message: { content: string } }).message.content
+
+test('a checkout holds messages back, then restarts the query with resume to load CLAUDE.md', async () => {
+  const ws = fakeWorkspace()
+  let made = 0
+  const { fake, host, sent, done } = harness('sess-0', undefined, {
+    workspace: ws,
+    mcpServers: () => ({ [`server-${++made}`]: { type: 'stdio', command: 'x' } }),
+  })
+  fake.emit({ type: 'system', subtype: 'init', session_id: 'sess-1', permissionMode: 'default' })
+  await tick()
+
+  // The controller sends the checkout, then the message naming the repo.
+  const checkout = host.handle({ type: 'checkout', repos: ['octo/app'] })
+  await host.handle({ type: 'user', messageId: 1, text: 'look at @app' })
+  const firstPrompt = fake.prompt
+  let pulled = false
+  void firstPrompt.next().then(() => (pulled = true))
+  await tick()
+  assert.equal(pulled, false, 'the message waits for the checkout')
+  assert.deepEqual(ws.pending[0].repos, ['octo/app'])
+
+  ws.pending[0].done(checkedOut(true))
+  await checkout
+  assert.deepEqual(
+    sent.find((f) => f.type === 'workspace'),
+    { type: 'workspace', repos: checkedOut(true).repos, skills: checkedOut(true).skills },
+  )
+  assert.deepEqual(fake.calls, ['reloadSkills', 'close'])
+
+  // The new query resumes the session it was in, with fresh MCP servers,
+  // and it gets the message: the old prompt stream ends without it.
+  const next = await fake.prompt.next()
+  assert.equal(content(next), 'look at @app')
+  assert.equal(fake.started.length, 2)
+  assert.equal(fake.started[1].resume, 'sess-1')
+  assert.deepEqual(Object.keys(fake.started[0].mcpServers!), ['server-1'])
+  assert.deepEqual(Object.keys(fake.started[1].mcpServers!), ['server-2'])
+  await tick()
+  assert.equal(pulled, true)
+  assert.equal(
+    sent.filter((f) => f.type === 'delivered').length,
+    1,
+    'delivered once, to the new query',
+  )
+  fake.end()
+  await done
+})
+
+test('a restart waits for the turn and background tasks to finish', async () => {
+  const ws = fakeWorkspace()
+  const { fake, host, done } = harness(undefined, undefined, { workspace: ws })
+  fake.emit({ type: 'system', subtype: 'session_state_changed', state: 'running' })
+  fake.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't1' }] })
+  await tick()
+
+  const checkout = host.checkout(['octo/app'])
+  ws.pending[0].done(checkedOut(true))
+  await checkout
+  assert.deepEqual(fake.calls, ['reloadSkills'], 'no restart mid-turn')
+
+  fake.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
+  await tick()
+  assert.equal(fake.calls.includes('close'), false, 'no restart while a task runs')
+
+  fake.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+  await tick()
+  await tick()
+  assert.equal(fake.calls.includes('close'), true)
+  assert.equal(fake.started.length, 2)
+  fake.end()
+  await done
+})
+
+test('no restart when CLAUDE.md did not change, and no reload without skills', async () => {
+  const ws = fakeWorkspace()
+  const { fake, host, done } = harness(undefined, undefined, { workspace: ws })
+  const checkout = host.checkout(['octo/app'])
+  ws.pending[0].done({ ...checkedOut(false), skills: [] })
+  await checkout
+  assert.deepEqual(fake.calls, [])
+  assert.equal(fake.started.length, 1)
+  fake.end()
+  await done
 })

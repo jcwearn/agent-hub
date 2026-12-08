@@ -3,10 +3,83 @@ import { randomUUID } from 'node:crypto'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { Outgoing } from './relay.ts'
+import type { Checkout } from './workspace.ts'
 
 /** The MCP server's name, and the tool names the model sees. */
 export const serverName = 'agent-hub'
-export const agentHubTools = [`mcp__${serverName}__request_user_action`]
+export const agentHubTools = [
+  `mcp__${serverName}__request_user_action`,
+  `mcp__${serverName}__checkout_repo`,
+]
+
+/** What checkout_repo needs: the controller's check that agents may work in
+ * the repo (which records it as the thread's), and the checkout itself. */
+export interface Repos {
+  add(name: string): Promise<{ repo: string } | { error: string }>
+  checkout(repos: string[]): Promise<Checkout | null>
+}
+
+/** Asks the controller to add a repo to the thread: POST /session/repos on
+ * its session port, with the session's token. */
+export function controllerRepos(
+  controllerUrl: string,
+  token: string,
+  fetchFn: typeof fetch = fetch,
+): Repos['add'] {
+  const url = new URL(controllerUrl)
+  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:'
+  url.pathname = '/session/repos'
+  return async (name) => {
+    try {
+      const resp = await fetchFn(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      })
+      const body = (await resp.json()) as { repo?: string; error?: string }
+      if (resp.ok && body.repo) return { repo: body.repo }
+      return { error: body.error ?? `agent-hub answered ${resp.status}` }
+    } catch (err) {
+      return { error: `could not reach agent-hub: ${String(err)}` }
+    }
+  }
+}
+
+/** checkout_repo adds a repo to the thread and checks it out. Its skills are
+ * usable at once; its CLAUDE.md loads when the turn ends. */
+export function checkoutRepo(repos: Repos) {
+  return tool(
+    'checkout_repo',
+    'Check out another GitHub repo into the workspace, as /workspace/<name>, and add it to this ' +
+      "thread. Only repos agent-hub's GitHub App is installed on can be checked out; git clone " +
+      'cannot reach the others. Its skills become usable at once, as <name>-<skill>. Its ' +
+      'CLAUDE.md is loaded from the next turn: read /workspace/<name>/CLAUDE.md yourself if you ' +
+      'need it now.',
+    {
+      name: z.string().min(1).max(200).describe('owner/name, or just the name'),
+    },
+    async (args) => {
+      const fail = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: true })
+      const added = await repos.add(args.name)
+      if ('error' in added) return fail(added.error)
+      const result = await repos.checkout([added.repo])
+      const state = result?.repos.find((r) => r.repo.toLowerCase() === added.repo.toLowerCase())
+      if (!state?.dir) return fail(state?.error || `${added.repo} could not be checked out`)
+      const skills = result!.skills.filter((s) => s.repo === state.repo).map((s) => s.name)
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text:
+              `${state.repo} is checked out at /workspace/${state.dir}. ` +
+              (skills.length ? `Its skills: ${skills.join(', ')}. ` : 'It has no skills. ') +
+              'Its CLAUDE.md loads from the next turn.',
+          },
+        ],
+      }
+    },
+  )
+}
 
 /** request_user_action raises a handoff card and returns at once: the
  * user's answer arrives later as a message, which starts a turn of its own. */
@@ -68,6 +141,9 @@ export function requestUserAction(send: (frame: Outgoing) => void) {
   )
 }
 
-export function agentHubServer(send: (frame: Outgoing) => void) {
-  return createSdkMcpServer({ name: serverName, tools: [requestUserAction(send)] })
+export function agentHubServer(send: (frame: Outgoing) => void, repos: Repos) {
+  return createSdkMcpServer({
+    name: serverName,
+    tools: [requestUserAction(send), checkoutRepo(repos)],
+  })
 }

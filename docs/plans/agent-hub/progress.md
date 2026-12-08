@@ -1098,3 +1098,16 @@
     "Show all" (`isLong` in `cards.ts`; by length, so it is deterministic and testable).
   - New preview state `decided`.
   - Next: 5.5 (automatic thread titles).
+- 2026-12-08: 5.5 (automatic thread titles).
+  - `store.TitleFrom` makes a title from a message: its first line of prose (code fences,
+    list and heading marks, `@repo` mentions, a leading `/command`, links and emphasis
+    removed), cut to the first sentence (keeping `?`/`!`) and to 60 characters at a word,
+    capitalised. "" when nothing is left.
+  - `SetTitleIfDefault` updates the title only while it is still `DefaultTitle`, in one
+    transaction with a `thread_title` event; otherwise `ErrNotFound`. `postMessage` calls it
+    (`autoTitle`) after a newly created message, never on a retry; a failure only leaves the
+    default.
+  - The SPA reduces `thread_title` into `transcript.title`. `ChatView` passes it up only while
+    the thread is still "New thread", so a replayed event never undoes a later rename.
+  - New preview state `titled`.
+  - Next: 5.6 (mobile pass and PWA manifest).

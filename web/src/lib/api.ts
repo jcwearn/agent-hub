@@ -17,6 +17,9 @@ export type Mode = 'default' | 'acceptEdits' | 'plan'
 
 export const MAX_TITLE_LENGTH = 200
 
+/** What the controller calls a thread created without a title. */
+export const DEFAULT_TITLE = 'New thread'
+
 export class ApiError extends Error {
   readonly status: number
 

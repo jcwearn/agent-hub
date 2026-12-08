@@ -952,3 +952,40 @@ func TestThreadRepos(t *testing.T) {
 		t.Errorf("second GET made %d lookups, want 1", prs.calls-calls)
 	}
 }
+
+func TestFirstMessageTitlesThread(t *testing.T) {
+	r := newChatRig(t)
+	th, err := r.st.CreateThread(t.Context(), "", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.thread = th
+	live := r.subscribe(t, "")
+
+	r.send(t, "22222222-2222-4222-8222-222222222222", "@example/app the login test is flaky. Please look.")
+	ev := live.expect(t, store.EventUserMessage, "thread_title")[1].stored()
+	var p struct{ Title string }
+	if err := json.Unmarshal(ev.Payload, &p); err != nil || p.Title != "The login test is flaky" {
+		t.Fatalf("thread_title = %s (%v)", ev.Payload, err)
+	}
+
+	// Only the first message names it.
+	r.send(t, "33333333-3333-4333-8333-333333333333", "Something else entirely")
+	live.expect(t, store.EventUserMessage)
+	if got, _ := r.st.Thread(t.Context(), th.ID); got.Title != "The login test is flaky" {
+		t.Errorf("title after second message = %q", got.Title)
+	}
+	events, err := r.st.EventsAfter(t.Context(), th.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range events {
+		if e.Kind == "thread_title" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d thread_title events, want 1", n)
+	}
+}

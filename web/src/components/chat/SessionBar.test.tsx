@@ -41,6 +41,17 @@ describe('SessionHeader', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
+  it('works from the keyboard, and returns focus to the button', async () => {
+    const onStop = vi.fn().mockResolvedValue(undefined)
+    render(<SessionHeader session="running" rateLimits={{}} onStop={onStop} />)
+    const more = screen.getByRole('button', { name: 'More' })
+    more.focus()
+    await userEvent.keyboard('{Enter}')
+    await userEvent.keyboard('{ArrowDown}{Enter}')
+    expect(onStop).toHaveBeenCalled()
+    expect(document.activeElement).toBe(more)
+  })
+
   it('shows plan usage in the menu, and closes on Escape', async () => {
     render(
       <SessionHeader

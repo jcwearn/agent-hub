@@ -53,6 +53,10 @@ export interface HostOptions {
   send: (frame: Outgoing) => void
   /** Called with the session id from each init, to persist it for resume. */
   saveSessionId: (id: string) => void
+  /** For a new session: the directory to start in, given the checked-out
+   * repos' directories once the first message has arrived. Without it, or
+   * when resuming, the session starts in options.cwd. */
+  startIn?: (repoDirs: string[]) => string
   /** Runs a read-only git command in dir and returns its trimmed output,
    * or null if it fails. Defaults to the git binary; tests pass a fake. */
   git?: Git
@@ -214,6 +218,11 @@ export class Host {
   #mode: string
   /** Once the SDK reports its own state, the host stops inferring it. */
   #sdkReportsState = false
+  /** The checked-out repos' directories, from the latest checkout. */
+  #repoDirs: string[] = []
+  #cwd: string | undefined
+  /** A model chosen before the first query exists. */
+  #model: string | undefined
 
   constructor(opts: HostOptions) {
     this.#opts = opts
@@ -227,12 +236,25 @@ export class Host {
    * causes. A restart (after the workspace's CLAUDE.md changed) resumes the
    * same session in a new query, keeping the queued messages. */
   async run(): Promise<void> {
+    this.#cwd = this.#opts.options.cwd
+    if (!this.#sessionId && this.#opts.startIn) {
+      // A new session starts where its first message should run: inside the
+      // thread's repo when it has one, as Claude Code starts in a repo
+      // locally. Its checkout comes before the first message.
+      await this.#firstMessage()
+      this.#cwd = this.#opts.startIn(this.#repoDirs)
+    }
     for (;;) {
       const gen = ++this.#gen
+      // A new query reads the workspace's CLAUDE.md as it is now.
+      this.#restartPending = false
       this.#q = this.#opts.query({
         prompt: this.#input(gen),
         options: {
           ...this.#opts.options,
+          cwd: this.#cwd,
+          permissionMode: this.#mode as PermissionMode,
+          model: this.#model ?? this.#opts.options.model,
           mcpServers: { ...this.#opts.options.mcpServers, ...this.#opts.mcpServers?.() },
           resume: this.#sessionId,
           canUseTool: (name, input, o) => this.#canUseTool(name, input, o),
@@ -260,6 +282,15 @@ export class Host {
     }
   }
 
+  /** Waits until a message is queued and no checkout is under way. */
+  async #firstMessage(): Promise<void> {
+    while (this.#holds > 0 || !this.#queue.length) {
+      let wake!: () => void
+      await new Promise<void>((resolve) => (this.#wake = wake = resolve))
+      if (this.#wake === wake) this.#wake = null
+    }
+  }
+
   /** Checks out repos, reports the workspace, and makes their skills and
    * CLAUDE.md the agent's: skills at once, CLAUDE.md by restarting the
    * query when the session is next idle. Messages wait meanwhile. */
@@ -269,6 +300,7 @@ export class Host {
     this.#holds++
     try {
       const result = await ws.checkout(repos)
+      this.#repoDirs = result.repos.filter((r) => r.dir).map((r) => r.dir)
       this.#opts.send({ type: 'workspace', repos: result.repos, skills: result.skills })
       if (result.skills.length) {
         try {
@@ -341,7 +373,12 @@ export class Host {
       }
     }
     const q = this.#q
-    if (!q) return
+    if (!q) {
+      // Before the first query: kept for it.
+      if (frame.type === 'set_mode') this.#setMode(frame.mode)
+      if (frame.type === 'set_model') this.#model = frame.model ?? undefined
+      return
+    }
     try {
       switch (frame.type) {
         case 'interrupt':

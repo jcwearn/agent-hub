@@ -23,14 +23,14 @@ export function MessageList({
   working?: { activity: string; since?: string }
 }) {
   return (
-    <ol className="mx-auto flex max-w-3xl flex-col gap-3 p-3 md:p-6" aria-label="Transcript">
+    <ol className="mx-auto flex max-w-3xl flex-col gap-2.5 p-3 md:p-6" aria-label="Transcript">
       {group(items.filter(shown)).map((entry) =>
         entry.kind === 'steps' ? (
           <li key={`steps${entry.tools[0].id}`}>
             <Steps tools={entry.tools} />
           </li>
         ) : (
-          <li key={key(entry)}>
+          <li key={key(entry)} className={entry.kind === 'user' ? 'mt-5 first:mt-0' : undefined}>
             <Entry threadId={threadId} item={entry} />
           </li>
         ),
@@ -95,6 +95,8 @@ function Working({ activity, since }: { activity: string; since?: string }) {
     return () => clearInterval(tick)
   }, [])
   const start = since ? Date.parse(since) : NaN
+  // Amber only when the agent is waiting on the user; plain work is neutral.
+  const dot = activity === 'Waiting for you' ? 'bg-attention' : 'bg-foreground/40'
   const secs = Number.isNaN(start) ? null : Math.max(0, Math.floor((now - start) / 1000))
   return (
     <p
@@ -103,8 +105,10 @@ function Working({ activity, since }: { activity: string; since?: string }) {
       aria-label={`Working: ${activity}`}
     >
       <span className="relative flex size-2.5" aria-hidden>
-        <span className="absolute inline-flex size-full animate-ping rounded-full bg-orange-400 opacity-60" />
-        <span className="relative inline-flex size-2.5 rounded-full bg-orange-500" />
+        <span
+          className={`absolute inline-flex size-full animate-ping rounded-full opacity-60 ${dot}`}
+        />
+        <span className={`relative inline-flex size-2.5 rounded-full ${dot}`} />
       </span>
       <span className="text-foreground">{activity}</span>
       {secs !== null && <span className="tabular-nums">{elapsed(secs)}</span>}
@@ -142,7 +146,7 @@ function Entry({ threadId, item }: { threadId: number; item: Item }) {
   switch (item.kind) {
     case 'user':
       return (
-        <div className="ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-4 py-2.5 text-sm">
+        <div className="ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-4 py-2.5 text-base md:text-[15px]">
           {item.attachments.length > 0 && (
             <Attachments threadId={threadId} attachments={item.attachments} />
           )}

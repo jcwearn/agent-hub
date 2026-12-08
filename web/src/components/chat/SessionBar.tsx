@@ -23,9 +23,9 @@ const MODES: { value: Mode; label: string }[] = [
 
 const states: Record<SessionState, { label: string; dot: string }> = {
   none: { label: 'No session', dot: 'bg-muted-foreground/40' },
-  starting: { label: 'Starting', dot: 'bg-amber-500 animate-pulse' },
-  running: { label: 'Working', dot: 'bg-green-500 animate-pulse' },
-  idle: { label: 'Idle', dot: 'bg-green-500' },
+  starting: { label: 'Starting', dot: 'bg-foreground/40 animate-pulse' },
+  running: { label: 'Working', dot: 'bg-foreground/50 animate-pulse' },
+  idle: { label: 'Idle', dot: 'bg-transparent' },
   stopped: { label: 'Stopped', dot: 'bg-muted-foreground/40' },
   crashed: { label: 'Crashed', dot: 'bg-destructive' },
 }
@@ -279,7 +279,10 @@ export function TasksPanel({
       <ul className="space-y-1">
         {tasks.map((t) => (
           <li key={t.id} className="flex items-center gap-2">
-            <span className="size-2 shrink-0 animate-pulse rounded-full bg-green-500" aria-hidden />
+            <span
+              className="size-2 shrink-0 animate-pulse rounded-full bg-foreground/50"
+              aria-hidden
+            />
             <span className="min-w-0 flex-1 truncate font-mono">{t.description}</span>
             <Button
               variant="ghost"

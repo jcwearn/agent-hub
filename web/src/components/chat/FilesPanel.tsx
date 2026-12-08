@@ -354,7 +354,7 @@ export function DiffText({ text }: { text: string }) {
             'px-4',
             line.startsWith('diff --git') &&
               'mt-3 border-t pt-2 font-semibold first:mt-0 first:border-t-0',
-            line.startsWith('@@') && 'bg-blue-500/10 text-blue-700 dark:text-blue-300',
+            line.startsWith('@@') && 'bg-muted text-muted-foreground',
             line.startsWith('+') &&
               !line.startsWith('+++') &&
               'bg-green-500/15 text-green-800 dark:text-green-300',

@@ -434,3 +434,13 @@ describe('activity', () => {
     expect(activity(t)).toBe('Thinking')
   })
 })
+
+describe('thread_title', () => {
+  it('records the title the controller gave the thread', () => {
+    seq = 0
+    expect(fold().title).toBeUndefined()
+    expect(fold(ev('thread_title', { title: 'Fix the login test' })).title).toBe(
+      'Fix the login test',
+    )
+  })
+})

@@ -129,6 +129,8 @@ export interface Transcript {
   slashCommands: string[]
   /** The workspace as last reported: the thread's repos and their skills. */
   workspace: { repos: WorkspaceRepo[]; skills: RepoSkill[] }
+  /** A title the controller gave the thread from its first message. */
+  title?: string
 }
 
 export const emptyTranscript: Transcript = {
@@ -341,6 +343,9 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
       }
       break
     }
+    case 'thread_title':
+      if (str(p.title)) t.title = str(p.title)
+      break
     case 'policy_denied': {
       const command = str(obj(p.input).command)
       setItems(t, (items) => [

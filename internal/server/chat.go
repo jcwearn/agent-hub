@@ -29,6 +29,7 @@ type ChatStore interface {
 	CreateAttachment(ctx context.Context, threadID int64, name, mediaType string, data []byte, createdBy string) (store.Attachment, error)
 	Attachment(ctx context.Context, threadID, id int64) (store.Attachment, error)
 	MarkMessageFailed(ctx context.Context, threadID, id int64, reason string) (*store.Event, error)
+	SetTitleIfDefault(ctx context.Context, threadID int64, title string) (store.Event, error)
 	SetThreadModel(ctx context.Context, id int64, model string) (store.Thread, error)
 	SetThreadMode(ctx context.Context, id int64, mode string) (store.Thread, error)
 	EventsAfter(ctx context.Context, threadID, after int64, limit int) ([]store.Event, error)
@@ -192,6 +193,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	if ev != nil {
 		chat.Broker.PublishEvent(*ev)
+		s.autoTitle(r.Context(), id, msg.Text)
 	}
 	if len(repos) > 0 {
 		added, err := chat.Store.AddThreadRepos(r.Context(), id, repos, user)
@@ -208,6 +210,24 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.deliver(w, r, msg)
+}
+
+// autoTitle names a thread still called "New thread" after the message just
+// posted to it, as claude.ai does. A thread already named keeps its name, and
+// a failure only leaves the default: the message is what matters.
+func (s *Server) autoTitle(ctx context.Context, id int64, text string) {
+	chat := s.opts.Chat
+	title := store.TitleFrom(text)
+	if title == "" {
+		return
+	}
+	ev, err := chat.Store.SetTitleIfDefault(ctx, id, title)
+	switch {
+	case err == nil:
+		chat.Broker.PublishEvent(ev)
+	case !errors.Is(err, store.ErrNotFound):
+		slog.Warn("auto title", "thread", id, "err", err)
+	}
 }
 
 // resolveRepos finds each repo a message names in the registry, by its full

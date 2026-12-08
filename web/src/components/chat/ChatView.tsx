@@ -9,6 +9,7 @@ import {
   setModel,
   stopSession,
   stopTask,
+  DEFAULT_TITLE,
   type Mode,
   type Thread,
 } from '@/lib/api'
@@ -52,6 +53,14 @@ export function ChatView({
       live = false
     }
   }, [])
+
+  // A title given from the first message reaches the sidebar and header,
+  // only while the thread is unnamed: a replayed event must not undo a
+  // rename made since.
+  const autoTitle = transcript.title
+  useEffect(() => {
+    if (autoTitle && thread.title === DEFAULT_TITLE) onThread({ ...thread, title: autoTitle })
+  }, [autoTitle, thread, onThread])
 
   const { slashCommands, workspace } = transcript
   // The session's commands, and the repos' skills by the names the agent

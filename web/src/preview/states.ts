@@ -297,6 +297,17 @@ export const states: PreviewState[] = [
     ],
   },
   {
+    name: 'titled',
+    description: 'A new thread named from its first message (the header and sidebar follow)',
+    title: 'New thread',
+    events: [
+      ...user(1, '@example/app the login test is flaky on CI. Can you find out why?'),
+      { kind: 'thread_title', payload: { title: 'The login test is flaky on CI' } },
+      turn(1),
+      running(),
+    ],
+  },
+  {
     name: 'files',
     description: 'The files panel open on the Changes tab (opened by the screenshot script)',
     title: 'HTTP client retries',

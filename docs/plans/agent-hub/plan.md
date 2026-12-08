@@ -820,6 +820,45 @@ Acceptance (live, in Chrome and on the phone):
 - A 3-question AskUserQuestion is answered one question at a time, and the agent receives all three answers.
 - A new thread is titled from its first message.
 
+#### Polish pass (5.7–5.10, added 2026-12-08)
+After 0.31.0 was deployed (k3s-cluster #1326) the owner found the UI "a lot better" but still short of polished. The pass uses Anthropic's `frontend-design` plugin for the critique, shadcn/ui primitives where hand-built widgets fall short, and an accessibility audit.
+
+##### 5.7 Critique and punch list (this section)
+Brief: a control room where one developer steers coding agents from a laptop or phone. Its main job is reading long agent output and answering the agent quickly. It should feel calm like claude.ai without copying it, and in particular without claude.ai's terracotta accent.
+
+Design plan:
+- **Colour:** neutral graphite, warmer and lighter than today's near-black zinc (`oklch(0.141 …)`, close to #09090b), with raised surfaces one step lighter. Light mode stays near-white with no cream. **One signal hue, amber, and it means "needs you"**: open cards, "Waiting for you", the attention dot. Activity (working, streaming) is a neutral pulse. Green is dropped, and idle shows no dot. Diff red and green stay, because they carry meaning there.
+- **Type:** IBM Plex Sans for the interface and prose, IBM Plex Mono for commands, paths and diffs. One engineering family, chosen for the subject. Self-hosted, so the CSP stays `'self'`. Scale: 13 / 15 / 17 / 28. Prose at 15px with 1.6 line height (16px on a phone).
+- **Layout:** transcript text at most about 68 characters wide (about 42rem). Cards, tool rows and tables may use the full 48rem column. Turns get rhythm: a bigger gap before each user message than between the agent's own parts.
+- **Principle:** the agent's words come first. Everything around them (steps, status, chrome) is quieter, and amber is spent only where the user has to act.
+
+Punch list, ranked (step, then finding, then fix):
+1. **5.8 Reading width.** At 14px in a 48rem column a line runs about 100 characters, too long to read comfortably. Use 15px prose capped near 68 characters.
+2. **5.8 Body size and rhythm.** Every item has the same `gap-3`, so turns run together. Put more space above each user message and tighten the space inside a turn.
+3. **5.8 Typeface.** It is the system default. Use IBM Plex Sans and IBM Plex Mono (**new dependency**, below).
+4. **5.8 Signal colours.** A green status dot, an orange working pulse, amber card borders and a blue diff hunk each mean something different. Apply the one-signal rule above. Replace the "Idle" green dot with no dot.
+5. **5.8 Button hierarchy.** On dark, filled light buttons (Allow, Approve, Done) dominate their cards, and a disabled primary (Next) reads as a heavy grey slab. Give each card one primary, make the rest ghost or outline, and make the disabled state low-contrast.
+6. **5.8 Ground.** The near-black zinc is the generic "black with one bright accent" look. Raise it to graphite and lift the surfaces (cards, composer, user bubble) one step.
+7. **5.9 Menu and tooltip.** The ⋯ menu is hand-built (no arrow-key navigation, no focus return) and the status dot relies on `title`. Use shadcn `DropdownMenu` and `Tooltip`.
+8. **5.9 Form controls.** The question cards' radios and checkboxes are unthemed, white circles on dark. Theme them with CSS `accent-color` and focus rings. No new dependency.
+9. **5.10 Folded steps.** The row carries a chevron, label, tool icon and a monospace command. Show only the label and the last step's summary, dimmed; the icon appears only once opened.
+10. **5.10 Header rename.** The pencil is always visible. Make the title itself the rename control (tap or click), and add "Rename" to the ⋯ menu.
+11. **5.10 Sidebar.** Each thread takes two lines, one of them a relative time. Use one-line titles grouped under Today, Yesterday and Earlier, with the time on hover. A plainer footer.
+12. **5.10 Tables in prose.** They have full grid borders. Use horizontal rules only, a header weight, and number columns that line up.
+13. **5.10 Composer.** The disabled send button is a solid grey disc. Make it an outline until there is something to send.
+14. **5.10 Accessibility audit** (see below). Fix contrast, labels and focus, and respect reduced motion.
+
+Decisions for the owner:
+- **New dependencies:**
+  - `@fontsource-variable/ibm-plex-sans` and `@fontsource/ibm-plex-mono`, for the font files.
+  - `@radix-ui/react-dropdown-menu` and `@radix-ui/react-tooltip`, for the shadcn components. Added as individual packages, as `@radix-ui/react-dialog` already is, not through shadcn's umbrella `radix-ui` package.
+  - Native `<select>` stays for model and mode, because it keeps the phone's own picker. No `ScrollArea`.
+- **Audit tool:** the `web-perf` skill needs the `chrome-devtools` MCP server, which this setup doesn't have. Either the owner adds it (`npx chrome-devtools-mcp@latest`), or the audit runs as a one-off `npx lighthouse` against the live UI in the owner's Chrome. Either one is a download the owner approves.
+
+##### 5.8 Tokens and type: items 1–6.
+##### 5.9 shadcn menu and tooltip; themed controls: items 7–8.
+##### 5.10 The rest of the punch list and the audit fixes: items 9–14, then a redeploy.
+
 ### Phase 6: Secret handoff
 `request_secret` and the secret card. Values never pass through agent-hub (see Human-in-the-loop, tier 3). This replaces the earlier in-UI `sops --encrypt` design, which k3s-cluster's move to Bitwarden made obsolete.
 

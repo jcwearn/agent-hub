@@ -1124,6 +1124,11 @@
     of being answered with the proxy's sign-in page. No service worker: neither Chrome nor
     iOS needs one to install.
   - Next: K1 (deploy 5.x), then the live acceptance on the phone, including installing it.
+- 2026-12-08: 0.31.0 deployed (k3s-cluster #1326): Phase 5 UI/UX through 5.6. The owner found it
+  much better but unpolished, so a polish pass (5.7–5.10) was added to Phase 5. 5.7 wrote the
+  critique and the ranked punch list into plan.md, using the `frontend-design` plugin and
+  screenshots in both themes. The owner approved the new dependencies (IBM Plex fonts, Radix
+  dropdown menu and tooltip) and a one-off `npx lighthouse` as the audit tool.
 - 2026-12-08: **Phase 5 is complete.**
   - The polish pass merged as #50 (tokens and type), #51 (shadcn menu and tooltip, themed
     radios), #52 (quieter steps, lighter tables, outlined send) and #53 (tap-to-rename,

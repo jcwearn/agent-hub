@@ -13,6 +13,7 @@ import {
   type Thread,
 } from '@/lib/api'
 import { useThreadEvents } from '@/lib/events'
+import { activity } from '@/lib/transcript'
 import { mentionedRepos } from '@/lib/mentions'
 import { Composer, type Command } from './Composer'
 import { MessageList } from './MessageList'
@@ -115,6 +116,7 @@ export function ChatView({
   // The elements keep their places either way, so the composer (and what is
   // typed in it) survives the first message.
   const empty = transcript.items.length === 0 && !transcript.streaming
+  const working = activity(transcript)
 
   return (
     <div className="flex h-full flex-col">
@@ -152,7 +154,12 @@ export function ChatView({
             </p>
           </div>
         ) : (
-          <MessageList threadId={id} items={transcript.items} streaming={transcript.streaming} />
+          <MessageList
+            threadId={id}
+            items={transcript.items}
+            streaming={transcript.streaming}
+            working={working ? { activity: working, since: transcript.turnStartedAt } : undefined}
+          />
         )}
       </div>
       <TasksPanel tasks={transcript.tasks} onStop={(taskId) => stopTask(id, taskId)} />

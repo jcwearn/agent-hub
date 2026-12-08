@@ -1077,3 +1077,13 @@
     `headerHiddenAfter` and the composer's `onFocusChange` were removed. `useVisualViewport`
     stays.
   - Next: 5.3 (working indicator and folded tool steps).
+- 2026-12-08: 5.3 (working indicator and folded tool steps).
+  - `activity(transcript)` in `transcript.ts` names what a running turn is doing. An open
+    permission, or a handoff raised since the last user message, gives "Waiting for you";
+    otherwise the unfinished tool ("Running a command"), then "Writing" while text streams,
+    else "Thinking". The transcript records `turnStartedAt` for the timer.
+  - `MessageList` ends with a working row (pulse, activity, elapsed time) while a turn runs.
+    `group()` folds each run of two or more consecutive tool calls into one "Ran N steps"
+    (or "Running step N") row naming the latest call; it opens to the cards, and a failed
+    step keeps it open and marked. A lone call stays its own card.
+  - Next: 5.4 (questions one at a time, compact cards).

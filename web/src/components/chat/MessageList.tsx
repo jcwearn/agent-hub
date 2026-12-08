@@ -1,4 +1,5 @@
-import { Bot, CircleAlert, FileText } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Bot, ChevronRight, CircleAlert, FileText, LoaderCircle, Wrench } from 'lucide-react'
 import { attachmentUrl, isImage, type Attachment } from '@/lib/api'
 import type { Item } from '@/lib/transcript'
 import { HandoffCard } from './HandoffCard'
@@ -6,30 +7,108 @@ import { PermissionCard } from './PermissionCard'
 import { PlanCard } from './PlanCard'
 import { Prose } from './Prose'
 import { QuestionCard } from './QuestionCard'
+import { elapsed, group, icons, summary, type ToolItem } from './steps'
 import { ToolCard } from './ToolCard'
 
 export function MessageList({
   threadId,
   items,
   streaming,
+  working,
 }: {
   threadId: number
   items: Item[]
   streaming: string
+  /** While a turn runs: what the agent is doing, and since when. */
+  working?: { activity: string; since?: string }
 }) {
   return (
     <ol className="mx-auto flex max-w-3xl flex-col gap-3 p-3 md:p-6" aria-label="Transcript">
-      {items.filter(shown).map((item) => (
-        <li key={key(item)}>
-          <Entry threadId={threadId} item={item} />
-        </li>
-      ))}
+      {group(items.filter(shown)).map((entry) =>
+        entry.kind === 'steps' ? (
+          <li key={`steps${entry.tools[0].id}`}>
+            <Steps tools={entry.tools} />
+          </li>
+        ) : (
+          <li key={key(entry)}>
+            <Entry threadId={threadId} item={entry} />
+          </li>
+        ),
+      )}
       {streaming && (
         <li aria-live="polite">
           <Prose text={streaming} />
         </li>
       )}
+      {working && (
+        <li>
+          <Working activity={working.activity} since={working.since} />
+        </li>
+      )}
     </ol>
+  )
+}
+
+/** A folded run of tool calls: one line naming the latest, opening to each
+ * call's card. A failed call keeps the run open, so it is seen. */
+function Steps({ tools }: { tools: ToolItem[] }) {
+  const failed = tools.some((t) => t.result?.isError)
+  const last = tools[tools.length - 1]
+  const running = !last.result
+  const Icon = icons[last.name] ?? Wrench
+  return (
+    <details className="group/steps" open={failed || undefined}>
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-1 py-1 text-sm text-muted-foreground select-none hover:text-foreground">
+        <ChevronRight
+          className="size-4 shrink-0 transition-transform group-open/steps:rotate-90"
+          aria-hidden
+        />
+        <span className="shrink-0">
+          {running ? `Running step ${tools.length}` : `Ran ${tools.length} steps`}
+        </span>
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1 truncate font-mono text-xs">
+          {last.name} {summary(last.name, last.input)}
+        </span>
+        {running && <LoaderCircle className="size-4 shrink-0 animate-spin" aria-label="Running" />}
+        {failed && (
+          <CircleAlert className="size-4 shrink-0 text-destructive" aria-label="A step failed" />
+        )}
+      </summary>
+      <ol className="mt-2 flex flex-col gap-2 border-l pl-3">
+        {tools.map((t) => (
+          <li key={t.id}>
+            <ToolCard name={t.name} input={t.input} result={t.result} />
+          </li>
+        ))}
+      </ol>
+    </details>
+  )
+}
+
+/** The end of the transcript while a turn runs: a pulse, what the agent is
+ * doing, and for how long. */
+function Working({ activity, since }: { activity: string; since?: string }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(tick)
+  }, [])
+  const start = since ? Date.parse(since) : NaN
+  const secs = Number.isNaN(start) ? null : Math.max(0, Math.floor((now - start) / 1000))
+  return (
+    <p
+      role="status"
+      className="flex items-center gap-2 px-1 text-sm text-muted-foreground"
+      aria-label={`Working: ${activity}`}
+    >
+      <span className="relative flex size-2.5" aria-hidden>
+        <span className="absolute inline-flex size-full animate-ping rounded-full bg-orange-400 opacity-60" />
+        <span className="relative inline-flex size-2.5 rounded-full bg-orange-500" />
+      </span>
+      <span className="text-foreground">{activity}</span>
+      {secs !== null && <span className="tabular-nums">{elapsed(secs)}</span>}
+    </p>
   )
 }
 

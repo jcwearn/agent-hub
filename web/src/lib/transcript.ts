@@ -121,6 +121,8 @@ export interface Transcript {
   mode: string
   /** The running turn, if any. */
   turnId: number | null
+  /** When the running turn started (its event's createdAt). */
+  turnStartedAt?: string
   tasks: Task[]
   rateLimits: Record<string, RateLimit>
   /** The session's slash commands, from its last init. */
@@ -227,12 +229,14 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
       break
     case 'turn_started':
       t.turnId = num(p.id) ?? null
+      t.turnStartedAt = e.createdAt
       if (p.startedBy === 'agent') {
         setItems(t, (items) => [...items, { kind: 'turn', id: num(p.id) ?? 0, startedBy: 'agent' }])
       }
       break
     case 'turn_ended':
       t.turnId = null
+      t.turnStartedAt = undefined
       t.streaming = ''
       expirePermissions(t)
       if (p.status === 'interrupted' || p.status === 'failed') {
@@ -378,6 +382,7 @@ function session(t: Transcript, seq: number, p: Obj) {
     t.session = state
     t.sessionReason = str(p.reason)
     t.turnId = null
+    t.turnStartedAt = undefined
     t.streaming = ''
     t.tasks = []
     expirePermissions(t)
@@ -494,4 +499,43 @@ function approvalSummaries(v: unknown): string[] | undefined {
     return s ? [s] : []
   })
   return out.length ? out : undefined
+}
+
+/** What a running tool is doing, in a few words. */
+const toolActivity: Record<string, string> = {
+  Bash: 'Running a command',
+  Read: 'Reading files',
+  Grep: 'Searching',
+  Glob: 'Searching',
+  Edit: 'Editing files',
+  MultiEdit: 'Editing files',
+  Write: 'Writing a file',
+  WebFetch: 'Reading the web',
+  WebSearch: 'Searching the web',
+  Task: 'Running a subagent',
+  Agent: 'Running a subagent',
+  TodoWrite: 'Updating the plan',
+}
+
+/** What the agent is doing during a turn, for the working row; null when no
+ * turn runs. A card waiting on the user comes first: nothing moves until they
+ * answer it. */
+export function activity(t: Transcript): string | null {
+  if (t.turnId === null) return null
+  const items = t.items
+  // Permissions expire with their turn; a handoff never does, so only one
+  // raised since the user last wrote counts.
+  const since = items.findLastIndex((it) => it.kind === 'user')
+  if (
+    items.some(
+      (it, i) =>
+        (it.kind === 'permission' && !it.decision && !it.expired) ||
+        (it.kind === 'handoff' && !it.answer && i > since),
+    )
+  )
+    return 'Waiting for you'
+  const running = items.findLast((it) => it.kind === 'tool' && !it.result)
+  if (running?.kind === 'tool') return toolActivity[running.name] ?? `Using ${running.name}`
+  if (t.streaming) return 'Writing'
+  return 'Thinking'
 }

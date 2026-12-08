@@ -268,6 +268,35 @@ export const states: PreviewState[] = [
     ],
   },
   {
+    name: 'decided',
+    description:
+      'Answered questions, an approved plan and an allowed command, folded to one line each',
+    title: 'HTTP client retries',
+    events: [
+      ...conversation.slice(0, 7),
+      ask('q1', 'AskUserQuestion', {
+        questions: [{ question: 'How many attempts?', options: [{ label: '4' }, { label: '3' }] }],
+      }),
+      {
+        kind: 'permission_decision',
+        payload: {
+          id: 'q1',
+          allow: true,
+          by: 'you@example.com',
+          answers: { 'How many attempts?': '4' },
+        },
+      },
+      ask('p1', 'ExitPlanMode', { plan }),
+      {
+        kind: 'permission_decision',
+        payload: { id: 'p1', allow: true, by: 'you@example.com', mode: 'acceptEdits' },
+      },
+      ask('b1', 'Bash', { command: 'cd /workspace/app && go test ./...' }),
+      { kind: 'permission_decision', payload: { id: 'b1', allow: true, by: 'you@example.com' } },
+      say('Approved. Starting on step 1.'),
+    ],
+  },
+  {
     name: 'files',
     description: 'The files panel open on the Changes tab (opened by the screenshot script)',
     title: 'HTTP client retries',

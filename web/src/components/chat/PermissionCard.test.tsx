@@ -107,7 +107,9 @@ describe('PermissionCard', () => {
       />,
     )
     expect(screen.queryByRole('button')).toBeNull()
-    expect(screen.getByText('Allowed by me@example.com')).toBeTruthy()
+    // Folded to one line, which opens to the request.
+    expect(screen.getByText(/^Allowed: .* by me@example\.com$/)).toBeTruthy()
+    expect(screen.getByRole('region').querySelector('details')!.open).toBe(false)
     rerender(<PermissionCard threadId={7} item={{ ...request, expired: true }} />)
     expect(screen.getByText('No longer waiting.')).toBeTruthy()
   })

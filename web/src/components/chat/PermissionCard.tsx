@@ -1,4 +1,4 @@
-import { ShieldQuestion } from 'lucide-react'
+import { ChevronRight, ShieldQuestion } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { Item } from '@/lib/transcript'
 import { rememberedRules } from './cards'
@@ -12,9 +12,20 @@ export function PermissionCard({ threadId, item }: { threadId: number; item: Per
   const { sending, error, decide } = useDecision(threadId, item.id)
   const open = !item.decision && !item.expired
   const rules = rememberedRules(item.suggestions)
+  const d = item.decision
+  const done = (
+    <>
+      <ShieldQuestion className="size-4 shrink-0" aria-hidden />
+      <span className="truncate">
+        {d
+          ? `${d.allow ? (d.remember ? "Allowed, and won't ask again this session" : 'Allowed') : 'Denied'}: ${item.toolName}${d.by ? ` by ${d.by}` : ''}`
+          : `No longer waiting: ${item.toolName}`}
+      </span>
+    </>
+  )
 
   return (
-    <CardFrame label={`Permission request: ${item.toolName}`} open={open}>
+    <CardFrame label={`Permission request: ${item.toolName}`} open={open} done={done}>
       <div className="flex items-center gap-2 font-medium">
         <ShieldQuestion className="size-4 shrink-0" aria-hidden />
         {item.title ?? `Allow ${item.toolName}?`}
@@ -69,31 +80,41 @@ export function PermissionCard({ threadId, item }: { threadId: number; item: Per
           &ldquo;Don&apos;t ask again&rdquo; allows {rules.join(', ')} for the rest of this session.
         </p>
       )}
-      {item.decision && (
-        <Decided>
-          {item.decision.allow
-            ? item.decision.remember
-              ? "Allowed, and won't ask again this session"
-              : 'Allowed'
-            : 'Denied'}
-          {item.decision.by && ` by ${item.decision.by}`}
-        </Decided>
-      )}
       <Footer expired={item.expired} error={error} />
     </CardFrame>
   )
 }
 
-/** The frame every permission-style card shares: highlighted while open. */
+/** The frame every permission-style card shares: highlighted while open.
+ * Given `done` (a decided or expired card), it folds to that one line, which
+ * opens to the rest. */
 export function CardFrame({
   label,
   open,
+  done,
   children,
 }: {
   label: string
   open: boolean
+  done?: React.ReactNode
   children: React.ReactNode
 }) {
+  if (done && !open) {
+    return (
+      <section aria-label={label} className="text-sm">
+        <details className="group/done rounded-md border">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-muted-foreground select-none hover:text-foreground">
+            <ChevronRight
+              className="size-4 shrink-0 transition-transform group-open/done:rotate-90"
+              aria-hidden
+            />
+            {done}
+          </summary>
+          <div className="border-t p-3">{children}</div>
+        </details>
+      </section>
+    )
+  }
   return (
     <section
       aria-label={label}

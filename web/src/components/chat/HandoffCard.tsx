@@ -49,7 +49,20 @@ export function HandoffCard({ threadId, item }: { threadId: number; item: Handof
   }
 
   return (
-    <CardFrame label={`Handoff: ${item.title}`} open={open}>
+    <CardFrame
+      label={`Handoff: ${item.title}`}
+      open={open}
+      done={
+        item.answer && (
+          <>
+            <Hand className="size-4 shrink-0" aria-hidden />
+            <span className="truncate">
+              {answered[item.answer.response]}: {item.title}
+            </span>
+          </>
+        )
+      }
+    >
       <div className="flex items-center gap-2 font-medium">
         <Hand className="size-4 shrink-0" aria-hidden />
         {item.title}

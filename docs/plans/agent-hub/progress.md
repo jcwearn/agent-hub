@@ -1087,3 +1087,14 @@
     (or "Running step N") row naming the latest call; it opens to the cards, and a failed
     step keeps it open and marked. A lone call stays its own card.
   - Next: 5.4 (questions one at a time, compact cards).
+- 2026-12-08: 5.4 (cards, one thing at a time).
+  - `QuestionCard` steps through questions: "Question N of M" with progress dots. A
+    single-select pick moves on; multi-select and Other use Next; Back keeps earlier picks.
+    Several questions end on a summary (tap an answer to change it) with Submit; one question
+    submits directly. The POST body is unchanged.
+  - `CardFrame` takes `done`: a decided or expired card folds to that one line (a
+    `<details>`), opening to the rest. Permission, plan, question and handoff cards use it.
+  - A plan over `PLAN_LINES` (14) lines, or about that much text, shows clipped with
+    "Show all" (`isLong` in `cards.ts`; by length, so it is deterministic and testable).
+  - New preview state `decided`.
+  - Next: 5.5 (automatic thread titles).

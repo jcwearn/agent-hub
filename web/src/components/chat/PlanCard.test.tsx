@@ -56,7 +56,7 @@ describe('PlanCard', () => {
       />,
     )
     expect(screen.queryByRole('button')).toBeNull()
-    expect(screen.getByText('Approved, auto-accepting edits (me)')).toBeTruthy()
+    expect(screen.getByText('Plan approved, auto-accepting edits (me)')).toBeTruthy()
     rerender(
       <PlanCard
         threadId={3}
@@ -64,5 +64,19 @@ describe('PlanCard', () => {
       />,
     )
     expect(screen.getByText('Kept planning: No (me)')).toBeTruthy()
+  })
+
+  it('clips a long plan, with Show all', async () => {
+    const long = Array.from({ length: 30 }, (_, i) => `- step ${i}`).join('\n')
+    render(<PlanCard threadId={3} item={{ ...plan, input: { plan: long } }} />)
+    const toggle = screen.getByRole('button', { name: 'Show all' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    await userEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeTruthy()
+  })
+
+  it('shows a short plan whole', () => {
+    render(<PlanCard threadId={3} item={plan} />)
+    expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull()
   })
 })

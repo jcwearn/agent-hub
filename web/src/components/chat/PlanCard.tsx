@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { ClipboardList } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { CardFrame, Decided, Footer, type Permission } from './PermissionCard'
+import { cn } from '@/lib/utils'
+import { CardFrame, Footer, type Permission } from './PermissionCard'
 import { Prose } from './Prose'
-import { planText } from './cards'
+import { isLong, planText } from './cards'
 import { useDecision } from './decision'
 
 /** Plan approval, as in Claude Code: approve (staying in the default mode,
@@ -13,18 +14,54 @@ import { useDecision } from './decision'
 export function PlanCard({ threadId, item }: { threadId: number; item: Permission }) {
   const { sending, error, decide } = useDecision(threadId, item.id)
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [all, setAll] = useState(false)
   const open = !item.decision && !item.expired
   const d = item.decision
+  const text = planText(item.input)
+  const long = isLong(text)
+  const done = (
+    <>
+      <ClipboardList className="size-4 shrink-0" aria-hidden />
+      <span className="truncate">
+        {d
+          ? d.allow
+            ? d.mode === 'acceptEdits'
+              ? 'Plan approved, auto-accepting edits'
+              : 'Plan approved'
+            : `Kept planning${d.message ? `: ${d.message}` : ''}`
+          : 'Plan (no longer waiting)'}
+        {d?.by && ` (${d.by})`}
+      </span>
+    </>
+  )
 
   return (
-    <CardFrame label="Plan for approval" open={open}>
+    <CardFrame label="Plan for approval" open={open} done={done}>
       <div className="flex items-center gap-2 font-medium">
         <ClipboardList className="size-4 shrink-0" aria-hidden />
         {open ? 'Ready to code?' : 'Plan'}
       </div>
-      <div className="mt-2 max-h-[60vh] overflow-auto rounded bg-muted/30 p-3">
-        <Prose text={planText(item.input)} />
+      <div
+        className={cn(
+          'relative mt-2 overflow-hidden rounded bg-muted/30 p-3',
+          long && !all && open && 'max-h-64',
+        )}
+      >
+        <Prose text={text} />
+        {long && !all && open && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-background to-transparent" />
+        )}
       </div>
+      {long && open && (
+        <button
+          type="button"
+          className="mt-1 text-xs text-muted-foreground underline-offset-2 hover:underline"
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
+        >
+          {all ? 'Show less' : 'Show all'}
+        </button>
+      )}
       {open && feedback === null && (
         <div className="mt-3 flex flex-wrap gap-2">
           <Button
@@ -69,16 +106,6 @@ export function PlanCard({ threadId, item }: { threadId: number; item: Permissio
             </Button>
           </div>
         </div>
-      )}
-      {d && (
-        <Decided>
-          {d.allow
-            ? d.mode === 'acceptEdits'
-              ? 'Approved, auto-accepting edits'
-              : 'Approved'
-            : `Kept planning${d.message ? `: ${d.message}` : ''}`}
-          {d.by && ` (${d.by})`}
-        </Decided>
       )}
       <Footer expired={item.expired} error={error} />
     </CardFrame>

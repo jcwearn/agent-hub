@@ -17,6 +17,15 @@ export function rememberedRules(suggestions: unknown[] | undefined): string[] {
   return rules
 }
 
+/** A plan longer than this many lines shows clipped, with "Show all". */
+export const PLAN_LINES = 14
+
+/** Whether a plan is long enough to clip: by lines, or as much text as that
+ * many lines would wrap to. */
+export function isLong(text: string): boolean {
+  return text.split('\n').length > PLAN_LINES || text.length > PLAN_LINES * 90
+}
+
 /** The plan ExitPlanMode presents, as its input carries it. */
 export function planText(input: Record<string, unknown>): string {
   if (typeof input.plan === 'string' && input.plan.trim()) return input.plan

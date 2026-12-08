@@ -795,3 +795,33 @@
   - The test branch `k1-check/approval` in agent-hub is the owner's to delete.
   - Next: 4.5 (session toolchain). The cluster nodes are amd64, so the image checks are done
     on amd64, not arm64 as the plan said.
+- 2026-12-08: After K1, the SSE timeout fix (k3s-cluster #1320, BackendTrafficPolicy
+  `agent-hub-timeouts`) was confirmed live: a thread left open for more than 6 minutes kept one
+  `/events` request and never showed "Reconnecting…". Envoy's default was 300s, not 15s. The
+  agent-hub fixes (#31) go out with K2.
+- 2026-12-08: 4.5 (session toolchain) in review.
+  - Copied from digest-pinned official images, binaries only (Renovate bumps them):
+    - Go 1.27.0 (`/usr/local/go`, from go.mod)
+    - flux 2.10.1 (the cluster's FluxInstance)
+    - yq 4.54.3, kubeconform 0.8.0, kube-linter 0.8.3 (k3s-cluster's CI)
+    - tofu 1.13.11 (cloudflare-infra's CI)
+  - **kustomize 5.8.3 uses the release tarball and per-arch SHA256s, like gh and kubectl.** Its
+    official image is amd64 only, so `COPY --from` it would put an amd64 binary into an arm64
+    build. Renovate can't bump it; the Dockerfile header says how.
+  - Python: python3, python3-pip and python3-venv from Debian.
+    `PIP_BREAK_SYSTEM_PACKAGES=1` lets `pip install --user` write to the user site on the PVC.
+    The root filesystem is read-only, so the system packages are safe regardless.
+  - Environment: `GOTOOLCHAIN=local`. `PATH` gains `$HOME/.local/bin`, `$HOME/go/bin` and
+    `/usr/local/go/bin`. Go's caches land under HOME on the PVC by default.
+  - Checked locally on linux/arm64, natively, with a read-only root, uid 1000, `/workspace` as
+    the PVC and `/tmp` as tmpfs:
+    - every tool printed its version
+    - `go build` of a hello module ran
+    - `pip install --user six` and a venv worked
+    - kustomize → kubeconform validated a resource (its `-cache` directory must exist first)
+    - kube-linter linted it
+  - Under amd64 emulation on the Mac, Go binaries crashed at random (a known emulation problem),
+    so the amd64 image is built by CI on the PR and checked on the cluster at K2.
+  - Size: about 607 MB compressed for amd64 (gzip -1 estimate), up from 369 MB in 0.17.0. A
+    node pulls it once; check the pod start time at K2.
+  - Next: 4.6 (`@repo` and the multi-repo workspace).

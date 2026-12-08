@@ -4,6 +4,9 @@
 /web/dist/*
 !/web/dist/.gitkeep
 
+# UI preview screenshots (make screenshots)
+/web/screenshots/
+
 # Dependencies
 node_modules/
 

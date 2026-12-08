@@ -3,7 +3,8 @@ import { Plus } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import type { Thread } from '@/lib/api'
-import { relativeTime } from '@/lib/time'
+import { Tooltip } from '@/components/ui/tooltip'
+import { dayOf, relativeTime, type Day } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
 interface SidebarProps {
@@ -38,27 +39,31 @@ export function Sidebar({ threads, user, creating, onCreate, onNavigate }: Sideb
         ) : threads.length === 0 ? (
           <p className="px-2 py-1 text-sm text-muted-foreground">No threads yet.</p>
         ) : (
-          <ul className="space-y-0.5">
-            {threads.map((t) => (
-              <li key={t.id}>
-                <NavLink
-                  to={`/t/${t.id}`}
-                  onClick={onNavigate}
-                  className={({ isActive }) =>
-                    cn(
-                      'flex flex-col rounded-md px-2 py-2 text-sm hover:bg-accent',
-                      isActive && 'bg-accent font-medium',
-                    )
-                  }
-                >
-                  <span className="truncate">{t.title}</span>
-                  <span className="text-xs font-normal text-muted-foreground">
-                    {relativeTime(t.updatedAt)}
-                  </span>
-                </NavLink>
-              </li>
-            ))}
-          </ul>
+          byDay(threads).map(([day, list]) => (
+            <section key={day} aria-label={day} className="mb-3">
+              <h2 className="px-2 pt-1 pb-1 text-xs font-medium text-muted-foreground">{day}</h2>
+              <ul className="space-y-0.5">
+                {list.map((t) => (
+                  <li key={t.id}>
+                    <NavLink
+                      to={`/t/${t.id}`}
+                      onClick={onNavigate}
+                      className={({ isActive }) =>
+                        cn(
+                          'block rounded-md px-2 py-2 text-sm hover:bg-accent',
+                          isActive && 'bg-accent font-medium',
+                        )
+                      }
+                    >
+                      <Tooltip label={`Updated ${relativeTime(t.updatedAt)}`}>
+                        <span className="block truncate">{t.title}</span>
+                      </Tooltip>
+                    </NavLink>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))
         )}
       </nav>
       {user && (
@@ -68,4 +73,12 @@ export function Sidebar({ threads, user, creating, onCreate, onNavigate }: Sideb
       )}
     </div>
   )
+}
+
+/** Threads under Today, Yesterday and Earlier, keeping their order. Empty
+ * groups are left out. */
+function byDay(threads: Thread[]): [Day, Thread[]][] {
+  const groups: Record<Day, Thread[]> = { Today: [], Yesterday: [], Earlier: [] }
+  for (const t of threads) groups[dayOf(t.updatedAt)].push(t)
+  return (Object.entries(groups) as [Day, Thread[]][]).filter(([, list]) => list.length > 0)
 }

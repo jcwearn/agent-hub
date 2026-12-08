@@ -1,6 +1,6 @@
 # Progress: agent-hub
 
-## Current Status: In Progress (Phases 0–3 complete; Phase 4 in progress)
+## Current Status: In Progress (Phases 0–4 complete; Phase 5 not started)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
@@ -8,7 +8,7 @@
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
-| 4. Claude Code parity | In Progress | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance passed 2026-12-08; open: the phone re-check of the mobile layout |
+| 4. Claude Code parity | Complete | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance and phone re-check passed 2026-12-08; 0.25.0 deployed (k3s-cluster #1325) |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
 | 7. Multi-agent orchestration | Not Started | — | — |
@@ -1013,3 +1013,10 @@
     - the local branch `chore/agent-hub-acceptance` in thread 16's workspace, which goes with
       the session
   - **Still open:** the owner's phone re-check of the mobile layout (0.22.0+).
+- 2026-12-08: 0.25.0 deployed (k3s-cluster #1325) with the CSP `blob:` fix. The owner re-checked
+  the mobile layout on a phone (one scroll area, the one-line session bar, the header folding
+  away while typing and scrolling), plus attachments and the Files panel. All good.
+  - The test PRs and branches from the acceptance run were closed and deleted, at the owner's
+    request.
+  - **Phase 4 is complete.** Next: Phase 5 (secret handoff). Its first step is a PR-sized
+    breakdown in plan.md, as Phase 4 had.

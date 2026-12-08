@@ -67,6 +67,24 @@ describe('transcript', () => {
     expect(once.items).toHaveLength(1)
   })
 
+  it("keeps a message's attachments, dropping malformed ones", () => {
+    seq = 0
+    const t = fold(
+      ev('user_message', {
+        id: 1,
+        text: '',
+        state: 'queued',
+        createdBy: 'me',
+        attachments: [{ id: 7, name: 'shot.png', mediaType: 'image/png', size: 3 }, { name: 'x' }],
+      }),
+      ev('user_message', { id: 2, text: 'old', state: 'queued', createdBy: 'me' }),
+    )
+    expect(t.items.map((i) => (i.kind === 'user' ? i.attachments : null))).toEqual([
+      [{ id: 7, name: 'shot.png', mediaType: 'image/png', size: 3 }],
+      [],
+    ])
+  })
+
   it('moves a message from queued to delivered, or to failed with the reason', () => {
     seq = 0
     let t = fold(

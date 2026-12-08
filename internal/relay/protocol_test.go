@@ -83,6 +83,10 @@ func TestDownFramesMatchFixtures(t *testing.T) {
 		permissionDecisionFrame{Type: "permission_decision", ID: "9c8b7a6d-5e4f-4321-8a9b-0c1d2e3f4a5b", Allow: true, Mode: "acceptEdits"},
 		permissionDecisionFrame{Type: "permission_decision", ID: "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64", Allow: true, Remember: true},
 		checkoutFrame{Type: "checkout", Repos: []string{"octo/app", "octo/infra"}},
+		userFrame{Type: "user", MessageID: 43, Text: "What is wrong here?", Attachments: []attachmentRef{
+			{ID: 7, Name: "error.png", MediaType: "image/png", Size: 48213},
+			{ID: 8, Name: "build.log", MediaType: "text/plain", Size: 1200},
+		}},
 	}
 	var want []map[string]any
 	for _, raw := range fixtures(t, "down.json") {

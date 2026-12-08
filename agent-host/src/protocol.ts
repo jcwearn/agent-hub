@@ -154,6 +154,29 @@ export interface UserFrame {
   type: 'user'
   messageId: number
   text: string
+  /** Files sent with the message, fetched from the controller. */
+  attachments?: AttachmentRef[]
+}
+
+export interface AttachmentRef {
+  id: number
+  name: string
+  mediaType: string
+  size: number
+}
+
+const isCount = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0
+
+const isAttachmentRef = (a: unknown): boolean => {
+  const r = a as Record<string, unknown>
+  return (
+    typeof a === 'object' &&
+    a !== null &&
+    isCount(r.id) &&
+    typeof r.name === 'string' &&
+    typeof r.mediaType === 'string' &&
+    isCount(r.size)
+  )
 }
 
 /** Repos (owner/name) to check out into the workspace: before the message
@@ -234,7 +257,12 @@ export function parseDown(raw: string): DownFrame {
       case 'ack':
         return isInt(r.seq)
       case 'user':
-        return isInt(r.messageId) && typeof r.text === 'string'
+        return (
+          isInt(r.messageId) &&
+          typeof r.text === 'string' &&
+          (r.attachments === undefined ||
+            (Array.isArray(r.attachments) && r.attachments.every(isAttachmentRef)))
+        )
       case 'checkout':
         return Array.isArray(r.repos) && r.repos.every(isRepo)
       case 'interrupt':

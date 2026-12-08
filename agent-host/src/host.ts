@@ -21,7 +21,13 @@ import {
   classifyApproval,
   managedSettings,
 } from './policy.ts'
-import type { Approval, DownFrame, PermissionDecisionFrame, StateFrame } from './protocol.ts'
+import type {
+  Approval,
+  AttachmentRef,
+  DownFrame,
+  PermissionDecisionFrame,
+  StateFrame,
+} from './protocol.ts'
 import type { Outgoing } from './relay.ts'
 import type { Checkout } from './workspace.ts'
 
@@ -35,6 +41,9 @@ export interface HostOptions {
   /** In-process MCP servers, made afresh for each query: one instance
    * cannot serve two. */
   mcpServers?: () => NonNullable<Options['mcpServers']>
+  /** Builds a message's content with its attachments; without it they are
+   * left out. */
+  content?: (messageId: number, text: string, refs: AttachmentRef[]) => Promise<Content>
   /** Checks out the thread's repos; without it checkout frames are ignored. */
   workspace?: { checkout(repos: string[]): Promise<Checkout> }
   send: (frame: Outgoing) => void
@@ -153,9 +162,12 @@ function approval(action: ApprovalAsk['action'], repo: string, target: string): 
   return { action, repo: repo.toLowerCase(), target, summary }
 }
 
+type Content = SDKUserMessage['message']['content']
+
 interface Queued {
   messageId: number
   text: string
+  attachments: AttachmentRef[]
 }
 
 type Decision = Pick<PermissionDecisionFrame, 'allow' | 'message' | 'answers' | 'mode' | 'remember'>
@@ -297,7 +309,11 @@ export class Host {
       case 'user':
         if (this.#seen.has(frame.messageId)) return
         this.#seen.add(frame.messageId)
-        this.#queue.push({ messageId: frame.messageId, text: frame.text })
+        this.#queue.push({
+          messageId: frame.messageId,
+          text: frame.text,
+          attachments: frame.attachments ?? [],
+        })
         this.#wake?.()
         return
       case 'permission_decision': {
@@ -347,11 +363,25 @@ export class Host {
         continue
       }
       const next = this.#queue.shift()!
+      let content: Content = next.text
+      if (next.attachments.length && this.#opts.content) {
+        try {
+          content = await this.#opts.content(next.messageId, next.text, next.attachments)
+        } catch (err) {
+          this.#log(`attachments of message ${next.messageId}: ${String(err)}`)
+          content = `${next.text}\n\n(agent-hub could not attach the files sent with this message: ${String(err)})`
+        }
+        if (gen !== this.#gen) {
+          // Restarted meanwhile: the new stream sends it.
+          this.#queue.unshift(next)
+          return
+        }
+      }
       this.#opts.send({ type: 'delivered', messageId: next.messageId })
       if (!this.#sdkReportsState) this.#setState('running', this.#tasks, this.#mode)
       yield {
         type: 'user',
-        message: { role: 'user', content: next.text },
+        message: { role: 'user', content },
         parent_tool_use_id: null,
       }
     }

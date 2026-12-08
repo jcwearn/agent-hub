@@ -118,6 +118,7 @@ func newChatRig(t *testing.T) *chatRig {
 	mux := http.NewServeMux()
 	mux.Handle("GET /session/ws", rel)
 	mux.Handle("POST /session/repos", relay.AddRepo(st, testRepos))
+	mux.Handle("GET /session/attachments/{id}", relay.Attachment(st))
 	host := startServer(t, sessions.Authenticate(st, func(int64) {}, mux))
 	chat := &Chat{Store: st, Sessions: fs, Agents: rel, Broker: b, Repos: testRepos, PingEvery: 100 * time.Millisecond}
 	ui := startServer(t, New(st, Options{Chat: chat}, testUI).Handler())

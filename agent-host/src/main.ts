@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { query, type PermissionMode } from '@anthropic-ai/claude-agent-sdk'
+import { controllerAttachments, messageContent } from './attachments.ts'
 import { Forwarder } from './ghforward.ts'
 import { Host } from './host.ts'
 import { agentHubServer, agentHubTools, controllerRepos, serverName } from './mcp.ts'
@@ -49,10 +50,13 @@ delete env.SESSION_TOKEN
 let relay: Relay
 const workspaceRepos = new Workspace(workspace)
 const addRepo = controllerRepos(controllerUrl, token)
+const fetchAttachment = controllerAttachments(controllerUrl, token)
 const host: Host = new Host({
   query,
   resume,
   workspace: workspaceRepos,
+  content: (messageId, text, refs) =>
+    messageContent(workspace, messageId, text, refs, fetchAttachment),
   // agent-hub's own tools, which only raise cards or check out repos: never
   // a permission prompt for them. A new server for each query (a restart
   // makes one), as an instance serves one.

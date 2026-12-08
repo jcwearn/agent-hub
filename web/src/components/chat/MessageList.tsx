@@ -1,4 +1,5 @@
-import { Bot, CircleAlert } from 'lucide-react'
+import { Bot, CircleAlert, FileText } from 'lucide-react'
+import { attachmentUrl, isImage, type Attachment } from '@/lib/api'
 import type { Item } from '@/lib/transcript'
 import { HandoffCard } from './HandoffCard'
 import { PermissionCard } from './PermissionCard'
@@ -63,7 +64,10 @@ function Entry({ threadId, item }: { threadId: number; item: Item }) {
     case 'user':
       return (
         <div className="ml-auto w-fit max-w-[85%] rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
-          <p className="whitespace-pre-wrap break-words">{item.text}</p>
+          {item.attachments.length > 0 && (
+            <Attachments threadId={threadId} attachments={item.attachments} />
+          )}
+          {item.text && <p className="whitespace-pre-wrap break-words">{item.text}</p>}
           {item.state === 'queued' && <p className="mt-1 text-xs opacity-75">Queued</p>}
           {item.state === 'failed' && (
             <p className="mt-1 text-xs">Not delivered{item.reason ? `: ${item.reason}` : ''}</p>
@@ -120,5 +124,37 @@ function Notice({ error, children }: { error?: boolean; children: React.ReactNod
       {error && <CircleAlert className="mt-px size-4 shrink-0" aria-hidden />}
       <span>{children}</span>
     </p>
+  )
+}
+
+/** A message's files: images as thumbnails, others as links that download. */
+function Attachments({ threadId, attachments }: { threadId: number; attachments: Attachment[] }) {
+  return (
+    <ul aria-label="Attachments" className="mb-2 flex flex-wrap gap-2 last:mb-0">
+      {attachments.map((a) => (
+        <li key={a.id}>
+          <a
+            href={attachmentUrl(threadId, a.id)}
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-1.5 rounded text-xs underline-offset-2 hover:underline"
+          >
+            {isImage(a.mediaType) ? (
+              <img
+                src={attachmentUrl(threadId, a.id)}
+                alt={a.name}
+                loading="lazy"
+                className="max-h-32 max-w-48 rounded object-cover"
+              />
+            ) : (
+              <>
+                <FileText className="size-4 shrink-0" aria-hidden />
+                <span className="max-w-48 truncate">{a.name}</span>
+              </>
+            )}
+          </a>
+        </li>
+      ))}
+    </ul>
   )
 }

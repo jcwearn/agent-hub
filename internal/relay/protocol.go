@@ -198,6 +198,24 @@ type userFrame struct {
 	Type      string `json:"type"`
 	MessageID int64  `json:"messageId"`
 	Text      string `json:"text"`
+	// Attachments are the files sent with the message, which agent-host
+	// fetches from GET /session/attachments/{id}.
+	Attachments []attachmentRef `json:"attachments,omitempty"`
+}
+
+type attachmentRef struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	MediaType string `json:"mediaType"`
+	Size      int    `json:"size"`
+}
+
+func newUserFrame(m store.Message) userFrame {
+	f := userFrame{Type: "user", MessageID: m.ID, Text: m.Text}
+	for _, a := range m.Attachments {
+		f.Attachments = append(f.Attachments, attachmentRef{ID: a.ID, Name: a.Name, MediaType: a.MediaType, Size: a.Size})
+	}
+	return f
 }
 
 // checkoutFrame names repos (owner/name) for agent-host to check out into the

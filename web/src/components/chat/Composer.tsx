@@ -410,7 +410,7 @@ export function Composer({
           {(!busy || ready) && (
             <Button
               size="icon"
-              className="size-10 rounded-full md:size-9"
+              className="size-10 rounded-full disabled:border disabled:bg-transparent md:size-9"
               disabled={!ready}
               aria-label={planOpen ? 'Keep planning' : busy ? 'Queue' : 'Send'}
               title={planOpen ? 'Keep planning' : busy ? 'Queue for the agent' : 'Send'}

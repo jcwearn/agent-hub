@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { FolderTree, Square } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Ellipsis, FolderTree, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { Mode } from '@/lib/api'
 import type { RateLimit, SessionState, Task } from '@/lib/transcript'
@@ -35,25 +35,18 @@ const windows: { type: string; label: string }[] = [
   { type: 'seven_day', label: '7d' },
 ]
 
-export function SessionBar({
+/** The thread header's session controls: state, files, and a menu with the
+ * rarely needed rest. */
+export function SessionHeader({
   session,
   reason,
-  model,
-  mode,
   rateLimits,
-  onModel,
-  onMode,
   onStop,
   onFiles,
 }: {
   session: SessionState
   reason?: string
-  model: string
-  /** The session's reported mode, or the thread's when none is reported. */
-  mode: string
   rateLimits: Record<string, RateLimit>
-  onModel: (model: string) => Promise<void>
-  onMode: (mode: Mode) => Promise<void>
   onStop: () => Promise<void>
   /** Opens the workspace's files and changes. */
   onFiles?: () => void
@@ -62,6 +55,122 @@ export function SessionBar({
   const live = session === 'starting' || session === 'running' || session === 'idle'
   const s = states[session]
 
+  return (
+    <div className="ml-auto flex shrink-0 items-center gap-1 text-xs">
+      <span
+        className="flex items-center gap-2 px-2"
+        title={reason ? `${s.label}: ${reason}` : s.label}
+      >
+        <span className={`size-2 rounded-full ${s.dot}`} aria-hidden />
+        {/* On a phone the dot alone; its title and the label name the state. */}
+        <span className="sr-only md:not-sr-only">{s.label}</span>
+      </span>
+      {onFiles && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-9"
+          aria-label="Files"
+          title="Files and changes"
+          onClick={onFiles}
+        >
+          <FolderTree />
+        </Button>
+      )}
+      <MoreMenu>
+        {live && (
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-sm hover:bg-accent"
+            onClick={async () => {
+              setError(null)
+              try {
+                await onStop()
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err))
+              }
+            }}
+          >
+            <Square className="size-4" aria-hidden />
+            Stop session
+          </button>
+        )}
+        <Usage rateLimits={rateLimits} />
+        {!live && Object.keys(rateLimits).length === 0 && (
+          <p className="px-2 py-2 text-sm text-muted-foreground">No session running.</p>
+        )}
+      </MoreMenu>
+      {error && (
+        <span role="alert" className="text-destructive">
+          {error}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** A "⋯" button opening a small menu, closed by a pick, a click outside or
+ * Escape. */
+function MoreMenu({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const esc = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('pointerdown', away)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [open])
+  return (
+    <div ref={ref} className="relative">
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-9"
+        aria-label="More"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <Ellipsis />
+      </Button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute top-full right-0 z-20 mt-1 w-64 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest('[role=menuitem]')) setOpen(false)
+          }}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The thread's model and permission mode, as quiet pickers under the
+ * message box. */
+export function SessionSettings({
+  model,
+  mode,
+  onModel,
+  onMode,
+}: {
+  model: string
+  /** The session's reported mode, or the thread's when none is reported. */
+  mode: string
+  onModel: (model: string) => Promise<void>
+  onMode: (mode: Mode) => Promise<void>
+}) {
+  const [error, setError] = useState<string | null>(null)
   const attempt = (fn: () => Promise<void>) => async () => {
     setError(null)
     try {
@@ -70,43 +179,19 @@ export function SessionBar({
       setError(err instanceof Error ? err.message : String(err))
     }
   }
+  const quiet =
+    'h-8 cursor-pointer appearance-none rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2 text-xs md:gap-x-4 md:px-6">
-      <span className="flex items-center gap-2" title={reason}>
-        <span className={`size-2 rounded-full ${s.dot}`} aria-hidden />
-        <span>{s.label}</span>
-      </span>
-      {live && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs"
-          aria-label="Stop session"
-          title="Stop session"
-          onClick={attempt(onStop)}
-        >
-          <Square />
-          {/* On a phone the icon alone, so the bar fits one line. */}
-          <span className="hidden md:inline">Stop session</span>
-        </Button>
-      )}
-      {onFiles && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs"
-          aria-label="Files"
-          title="Files and changes"
-          onClick={onFiles}
-        >
-          <FolderTree />
-          <span className="hidden md:inline">Files</span>
-        </Button>
+    <div className="flex flex-wrap items-center justify-end gap-1">
+      {error && (
+        <span role="alert" className="mr-auto text-xs text-destructive">
+          {error}
+        </span>
       )}
       <select
         aria-label="Model"
-        className="h-7 rounded-md border border-input bg-background px-2"
+        className={quiet}
         value={model}
         onChange={(e) => void attempt(() => onModel(e.target.value))()}
       >
@@ -119,7 +204,7 @@ export function SessionBar({
       </select>
       <select
         aria-label="Permission mode"
-        className="h-7 rounded-md border border-input bg-background px-2"
+        className={quiet}
         value={mode}
         onChange={(e) => void attempt(() => onMode(e.target.value as Mode))()}
       >
@@ -130,12 +215,6 @@ export function SessionBar({
           </option>
         ))}
       </select>
-      <Usage rateLimits={rateLimits} />
-      {error && (
-        <span role="alert" className="basis-full text-destructive">
-          {error}
-        </span>
-      )}
     </div>
   )
 }
@@ -146,7 +225,8 @@ function Usage({ rateLimits }: { rateLimits: Record<string, RateLimit> }) {
   const shown = windows.filter((w) => rateLimits[w.type]?.utilization !== undefined)
   if (shown.length === 0) return null
   return (
-    <span className="ml-auto hidden items-center gap-3 md:flex" aria-label="Plan usage">
+    <div className="space-y-1 px-2 py-2 text-xs" aria-label="Plan usage">
+      <p className="text-muted-foreground">Plan usage</p>
       {shown.map((w) => {
         const r = rateLimits[w.type]
         const pct = Math.round((r.utilization ?? 0) * 100)
@@ -154,11 +234,11 @@ function Usage({ rateLimits }: { rateLimits: Record<string, RateLimit> }) {
         return (
           <span
             key={w.type}
-            className="flex items-center gap-1"
+            className="flex items-center gap-2"
             title={`${w.label} window: ${pct}% used${resets}`}
           >
-            <span className="text-muted-foreground">{w.label}</span>
-            <span className="h-1.5 w-12 overflow-hidden rounded-full bg-muted" aria-hidden>
+            <span className="w-6 text-muted-foreground">{w.label}</span>
+            <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
               <span
                 className={`block h-full ${r.status === 'allowed' ? 'bg-foreground/60' : 'bg-destructive'}`}
                 style={{ width: `${Math.min(pct, 100)}%` }}
@@ -168,7 +248,7 @@ function Usage({ rateLimits }: { rateLimits: Record<string, RateLimit> }) {
           </span>
         )
       })}
-    </span>
+    </div>
   )
 }
 

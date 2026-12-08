@@ -45,10 +45,7 @@ export function RepoChips({
 
   if (!repos.length) return null
   return (
-    <ul
-      aria-label="Repos"
-      className="flex gap-2 overflow-x-auto border-b px-3 py-1.5 text-xs md:flex-wrap md:px-6"
-    >
+    <ul aria-label="Repos" className="flex gap-2 overflow-x-auto py-1.5 text-xs md:flex-wrap">
       {repos.map((r) => {
         const error = Object.entries(errors).find(
           ([name]) => name.toLowerCase() === r.repo.toLowerCase(),

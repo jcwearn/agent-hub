@@ -207,27 +207,46 @@ describe('Composer autocomplete', () => {
   })
 })
 
-describe('Composer focus', () => {
-  it('says when the box gains and loses focus (the keyboard on a phone)', async () => {
-    const onFocusChange = vi.fn()
+describe('Composer layout', () => {
+  // jsdom lays nothing out, so the content's height is faked.
+  const contentHeight = (px: number) =>
+    vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockReturnValue(px)
+
+  it('grows with its text, then scrolls past 40% of the window', async () => {
+    window.innerHeight = 1000
+    const height = contentHeight(120)
+    render(<Composer busy={false} onSend={vi.fn()} onInterrupt={vi.fn()} />)
+    const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
+    await userEvent.type(box, 'a')
+    expect(box.style.height).toBe('120px')
+    expect(box.style.overflowY).toBe('hidden')
+
+    height.mockReturnValue(900)
+    await userEvent.type(box, 'b')
+    expect(box.style.height).toBe('400px')
+    expect(box.style.overflowY).toBe('auto')
+    height.mockRestore()
+  })
+
+  it('shows Stop instead of Send while the agent works, and Queue once there is text', async () => {
+    render(<Composer busy onSend={vi.fn()} onInterrupt={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Interrupt' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Queue' })).toBeNull()
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'next')
+    expect(screen.getByRole('button', { name: 'Queue' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Interrupt' })).toBeTruthy()
+  })
+
+  it('shows the footer under the box', () => {
     render(
       <Composer
         busy={false}
-        repos={['octo/app']}
-        onFocusChange={onFocusChange}
+        footer={<span>settings</span>}
         onSend={vi.fn()}
         onInterrupt={vi.fn()}
       />,
     )
-    const box = screen.getByRole('textbox', { name: 'Message' })
-    await userEvent.click(box)
-    expect(onFocusChange).toHaveBeenLastCalledWith(true)
-    // Tapping a suggestion keeps the focus.
-    await userEvent.type(box, '@ap')
-    await userEvent.click(screen.getByRole('option', { name: /app/ }))
-    expect(onFocusChange).toHaveBeenLastCalledWith(true)
-    await userEvent.tab()
-    expect(onFocusChange).toHaveBeenLastCalledWith(false)
+    expect(screen.getByText('settings')).toBeTruthy()
   })
 })
 

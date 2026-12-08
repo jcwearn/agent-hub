@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
-import { FileText, Loader2, Paperclip, SendHorizontal, Square, X } from 'lucide-react'
+import { ArrowUp, FileText, Loader2, Plus, Square, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { MAX_ATTACHMENT_BYTES, MAX_MESSAGE_ATTACHMENTS, isImage, type Attachment } from '@/lib/api'
 import { activeToken, complete, matches, mentionName } from '@/lib/mentions'
@@ -33,6 +33,9 @@ interface Suggestion {
 const touch = () =>
   typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
 
+/** The box grows with its text up to this share of the window, then scrolls. */
+const MAX_HEIGHT_SHARE = 0.4
+
 /**
  * The message box. While the agent works, a message is queued for it (the
  * SDK takes it at its next chance), or sent after interrupting the turn.
@@ -43,7 +46,7 @@ export function Composer({
   planOpen = false,
   repos = [],
   commands = [],
-  onFocusChange,
+  footer,
   onUpload,
   onSend,
   onInterrupt,
@@ -55,8 +58,8 @@ export function Composer({
   /** Repos a message can name, by full name. */
   repos?: string[]
   commands?: Command[]
-  /** The box gained or lost focus: on a phone, the keyboard is up. */
-  onFocusChange?: (focused: boolean) => void
+  /** Shown under the box: the thread's model and mode. */
+  footer?: React.ReactNode
   /** Uploads a file to send with the next message; without it files cannot
    * be attached. */
   onUpload?: (file: File) => Promise<Attachment>
@@ -132,6 +135,17 @@ export function Composer({
     }
     if (added.length) setFiles((fs) => [...fs, ...added])
   }
+
+  // Grow with the text: measured from the content after every render, as
+  // the text changes by typing, completion, sending and pasting alike.
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    el.style.height = 'auto'
+    const max = Math.round(window.innerHeight * MAX_HEIGHT_SHARE)
+    el.style.height = `${Math.min(el.scrollHeight, max)}px`
+    el.style.overflowY = el.scrollHeight > max ? 'auto' : 'hidden'
+  })
 
   const token = activeToken(text, caret)
   const suggestions: Suggestion[] =
@@ -220,10 +234,7 @@ export function Composer({
 
   return (
     <div
-      className={cn(
-        'border-t bg-background p-3 md:px-6',
-        dragging && 'bg-accent/50 ring-2 ring-ring ring-inset',
-      )}
+      className="mx-auto w-full max-w-3xl px-3 pb-2 md:px-6"
       onDragOver={(e) => {
         if (!canAttach || !e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
@@ -244,145 +255,173 @@ export function Composer({
           {error}
         </p>
       )}
-      {files.length > 0 && (
-        <ul aria-label="Attachments" className="mb-2 flex flex-wrap gap-2">
-          {files.map((f) => (
-            <li
-              key={f.key}
-              className={cn(
-                'flex max-w-56 items-center gap-2 rounded-md border py-1 pr-1 pl-1 text-xs',
-                f.error && 'border-destructive text-destructive',
-              )}
-            >
-              {f.preview ? (
-                <img src={f.preview} alt="" className="size-8 shrink-0 rounded object-cover" />
-              ) : (
-                <FileText className="size-4 shrink-0" aria-hidden />
-              )}
-              <span className="min-w-0">
-                <span className="block truncate">{f.name}</span>
-                {f.error && <span className="block truncate">{f.error}</span>}
-              </span>
-              {!f.attachment && !f.error && (
-                <Loader2 className="size-4 shrink-0 animate-spin" aria-label="Uploading" />
-              )}
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-6 shrink-0"
-                aria-label={`Remove ${f.name}`}
-                onClick={() => drop(f.key)}
-              >
-                <X />
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="relative">
-        {open && (
-          <ul
-            id="composer-suggestions"
-            role="listbox"
-            aria-label={token!.trigger === '@' ? 'Repos' : 'Commands'}
-            className="absolute bottom-full left-0 z-10 mb-1 max-h-64 w-full overflow-y-auto rounded-md border bg-popover p-1 shadow-md md:w-96"
-          >
-            {suggestions.map((s, i) => (
+      <div
+        className={cn(
+          'rounded-2xl border bg-card shadow-sm focus-within:ring-1 focus-within:ring-ring',
+          dragging && 'bg-accent/50 ring-2 ring-ring',
+        )}
+      >
+        {files.length > 0 && (
+          <ul aria-label="Attachments" className="flex flex-wrap gap-2 px-3 pt-3">
+            {files.map((f) => (
               <li
-                key={s.value}
-                id={`composer-suggestion-${i}`}
-                role="option"
-                aria-selected={i === current}
-                // Keep the box focused, so the keyboard stays up on a phone.
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => pick(s)}
+                key={f.key}
                 className={cn(
-                  'flex cursor-pointer flex-col rounded px-2 py-2 text-sm md:py-1.5',
-                  i === current && 'bg-accent text-accent-foreground',
+                  'flex max-w-56 items-center gap-2 rounded-md border py-1 pr-1 pl-1 text-xs',
+                  f.error && 'border-destructive text-destructive',
                 )}
               >
-                <span className="font-mono">{s.label}</span>
-                {s.detail && (
-                  <span className="truncate text-xs text-muted-foreground">{s.detail}</span>
+                {f.preview ? (
+                  <img src={f.preview} alt="" className="size-8 shrink-0 rounded object-cover" />
+                ) : (
+                  <FileText className="size-4 shrink-0" aria-hidden />
                 )}
+                <span className="min-w-0">
+                  <span className="block truncate">{f.name}</span>
+                  {f.error && <span className="block truncate">{f.error}</span>}
+                </span>
+                {!f.attachment && !f.error && (
+                  <Loader2 className="size-4 shrink-0 animate-spin" aria-label="Uploading" />
+                )}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-6 shrink-0"
+                  aria-label={`Remove ${f.name}`}
+                  onClick={() => drop(f.key)}
+                >
+                  <X />
+                </Button>
               </li>
             ))}
           </ul>
         )}
-        <textarea
-          ref={box}
-          aria-label="Message"
-          aria-autocomplete="list"
-          aria-controls={open ? 'composer-suggestions' : undefined}
-          aria-activedescendant={open ? `composer-suggestion-${current}` : undefined}
-          className="block max-h-60 min-h-20 w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-base focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:text-sm"
-          placeholder={
-            planOpen
-              ? 'Reply to keep planning…'
-              : busy
-                ? 'Queue a message for the agent…'
-                : 'Message the agent…'
-          }
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value)
-            setCaret(e.target.selectionStart)
-            setActive(0)
-          }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-          onFocus={() => onFocusChange?.(true)}
-          onBlur={() => onFocusChange?.(false)}
-          onKeyDown={onKeyDown}
-          onPaste={(e) => {
-            const pasted = [...e.clipboardData.files]
-            if (!canAttach || !pasted.length) return
-            e.preventDefault()
-            attach(pasted)
-          }}
-        />
-      </div>
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-        {canAttach && (
-          <>
-            <input
-              ref={picker}
-              type="file"
-              multiple
-              hidden
-              aria-label="Attach files"
-              onChange={(e) => {
-                attach(e.target.files ?? [])
-                e.target.value = ''
-              }}
-            />
+        <div className="relative">
+          {open && (
+            <ul
+              id="composer-suggestions"
+              role="listbox"
+              aria-label={token!.trigger === '@' ? 'Repos' : 'Commands'}
+              className="absolute bottom-full left-0 z-10 mb-1 max-h-64 w-full overflow-y-auto rounded-md border bg-popover p-1 shadow-md md:w-96"
+            >
+              {suggestions.map((s, i) => (
+                <li
+                  key={s.value}
+                  id={`composer-suggestion-${i}`}
+                  role="option"
+                  aria-selected={i === current}
+                  // Keep the box focused, so the keyboard stays up on a phone.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pick(s)}
+                  className={cn(
+                    'flex cursor-pointer flex-col rounded px-2 py-2 text-sm md:py-1.5',
+                    i === current && 'bg-accent text-accent-foreground',
+                  )}
+                >
+                  <span className="font-mono">{s.label}</span>
+                  {s.detail && (
+                    <span className="truncate text-xs text-muted-foreground">{s.detail}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <textarea
+            ref={box}
+            aria-label="Message"
+            aria-autocomplete="list"
+            aria-controls={open ? 'composer-suggestions' : undefined}
+            aria-activedescendant={open ? `composer-suggestion-${current}` : undefined}
+            rows={1}
+            className="block min-h-11 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-base focus-visible:outline-none md:text-sm"
+            placeholder={
+              planOpen
+                ? 'Reply to keep planning…'
+                : busy
+                  ? 'Queue a message…'
+                  : 'Message the agent…'
+            }
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value)
+              setCaret(e.target.selectionStart)
+              setActive(0)
+            }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onKeyDown={onKeyDown}
+            onPaste={(e) => {
+              const pasted = [...e.clipboardData.files]
+              if (!canAttach || !pasted.length) return
+              e.preventDefault()
+              attach(pasted)
+            }}
+          />
+        </div>
+        <div className="flex items-center gap-1 px-2 pb-2">
+          {canAttach && (
+            <>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                aria-label="Attach files"
+                onChange={(e) => {
+                  attach(e.target.files ?? [])
+                  e.target.value = ''
+                }}
+              />
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-9 rounded-full"
+                aria-label="Attach files"
+                title="Attach files"
+                onClick={() => picker.current?.click()}
+              >
+                <Plus />
+              </Button>
+            </>
+          )}
+          <span className="flex-1" />
+          {busy && !planOpen && ready && (
             <Button
               variant="ghost"
               size="sm"
-              className={busy ? undefined : 'mr-auto'}
-              aria-label="Attach files"
-              title="Attach files"
-              onClick={() => picker.current?.click()}
+              className="h-9 text-xs"
+              title="Stop the turn, then send this"
+              onClick={() => run(true)}
             >
-              <Paperclip />
+              Interrupt and send
             </Button>
-          </>
-        )}
-        {busy && (
-          <Button variant="outline" size="sm" onClick={stop} className="mr-auto">
-            <Square />
-            Interrupt
-          </Button>
-        )}
-        {busy && !planOpen && (
-          <Button variant="secondary" size="sm" disabled={!ready} onClick={() => run(true)}>
-            Interrupt and send
-          </Button>
-        )}
-        <Button size="sm" disabled={!ready} onClick={() => run(false)}>
-          <SendHorizontal />
-          {planOpen ? 'Keep planning' : busy ? 'Queue' : 'Send'}
-        </Button>
+          )}
+          {busy && (
+            <Button
+              variant="outline"
+              size="icon"
+              className="size-9 rounded-full"
+              aria-label="Interrupt"
+              title="Stop the agent"
+              onClick={stop}
+            >
+              <Square className="fill-current" />
+            </Button>
+          )}
+          {(!busy || ready) && (
+            <Button
+              size="icon"
+              className="size-9 rounded-full"
+              disabled={!ready}
+              aria-label={planOpen ? 'Keep planning' : busy ? 'Queue' : 'Send'}
+              title={planOpen ? 'Keep planning' : busy ? 'Queue for the agent' : 'Send'}
+              onClick={() => run(false)}
+            >
+              <ArrowUp />
+            </Button>
+          )}
+        </div>
       </div>
+      {footer && <div className="mt-1">{footer}</div>}
     </div>
   )
 }

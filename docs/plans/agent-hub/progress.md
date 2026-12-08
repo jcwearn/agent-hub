@@ -1061,3 +1061,19 @@
     The owner approved Playwright; `playwright-core` was chosen as the library without the test
     runner or browser downloads.
   - Next: 5.2 (shell and composer).
+- 2026-12-08: 5.2 (shell and composer).
+  - The thread header is one row drawn by `ChatView` (`leading` carries the drawer button and
+    title from `App`): repo chips beside the title on desktop and wrapped under it on a phone,
+    then the state dot (labelled from `md`), Files, and a "⋯" menu (`MoreMenu` in
+    `SessionBar.tsx`) with Stop session and plan usage.
+  - Model and mode are quiet native selects under the composer (`SessionSettings`, passed as
+    the composer's `footer`). Native selects keep the phone's own picker.
+  - The composer is a rounded card at the transcript's width. The box grows from its
+    `scrollHeight` up to 40% of the window. "+" attaches; the send arrow becomes a square Stop
+    while a turn runs, and with text typed both Queue (arrow) and "Interrupt and send" show.
+  - A new thread centres a greeting and the composer; the elements keep their places, so the
+    composer is not remounted by the first message.
+  - The fold-away header from #37 is gone (one 56px row doesn't need it): `Collapse`,
+    `headerHiddenAfter` and the composer's `onFocusChange` were removed. `useVisualViewport`
+    stays.
+  - Next: 5.3 (working indicator and folded tool steps).

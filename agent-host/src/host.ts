@@ -23,6 +23,7 @@ import {
 } from './policy.ts'
 import type { Approval, DownFrame, PermissionDecisionFrame, StateFrame } from './protocol.ts'
 import type { Outgoing } from './relay.ts'
+import type { Checkout } from './workspace.ts'
 
 export interface HostOptions {
   query: typeof query
@@ -31,6 +32,11 @@ export interface HostOptions {
   options: Options
   /** The SDK session to resume, if the workspace has one. */
   resume?: string
+  /** In-process MCP servers, made afresh for each query: one instance
+   * cannot serve two. */
+  mcpServers?: () => NonNullable<Options['mcpServers']>
+  /** Checks out the thread's repos; without it checkout frames are ignored. */
+  workspace?: { checkout(repos: string[]): Promise<Checkout> }
   send: (frame: Outgoing) => void
   /** Called with the session id from each init, to persist it for resume. */
   saveSessionId: (id: string) => void
@@ -170,6 +176,15 @@ export class Host {
   #log: (msg: string) => void
   #q: Query | null = null
   #queue: Queued[] = []
+  /** While above zero the prompt stream hands the SDK nothing: a checkout
+   * or a restart is under way. */
+  #holds = 0
+  /** Which query's prompt stream is current; an older one stops. */
+  #gen = 0
+  #sessionId: string | undefined
+  /** The generated CLAUDE.md changed: restart the query once it is idle. */
+  #restartPending = false
+  #restarting = false
   /** Every message id ever queued: the controller resends what is still
    * queued on each reconnect, and a message must reach the SDK once. */
   #seen = new Set<number>()
@@ -189,32 +204,96 @@ export class Host {
     this.#log = opts.log ?? ((msg) => console.error(`host: ${msg}`))
     this.#mode = opts.options.permissionMode ?? 'default'
     this.#git = opts.git ?? runGit
+    this.#sessionId = opts.resume
   }
 
-  /** Runs the session until the SDK's stream ends, which only a failure causes. */
+  /** Runs the session until the SDK's stream ends, which only a failure
+   * causes. A restart (after the workspace's CLAUDE.md changed) resumes the
+   * same session in a new query, keeping the queued messages. */
   async run(): Promise<void> {
-    this.#q = this.#opts.query({
-      prompt: this.#input(),
-      options: {
-        ...this.#opts.options,
-        resume: this.#opts.resume,
-        canUseTool: (name, input, o) => this.#canUseTool(name, input, o),
-        managedSettings,
-        hooks: {
-          ...this.#opts.options.hooks,
-          PreToolUse: [
-            ...(this.#opts.options.hooks?.PreToolUse ?? []),
-            { matcher: 'Bash', hooks: [this.#checkBash] },
-          ],
+    for (;;) {
+      const gen = ++this.#gen
+      this.#q = this.#opts.query({
+        prompt: this.#input(gen),
+        options: {
+          ...this.#opts.options,
+          mcpServers: { ...this.#opts.options.mcpServers, ...this.#opts.mcpServers?.() },
+          resume: this.#sessionId,
+          canUseTool: (name, input, o) => this.#canUseTool(name, input, o),
+          managedSettings,
+          hooks: {
+            ...this.#opts.options.hooks,
+            PreToolUse: [
+              ...(this.#opts.options.hooks?.PreToolUse ?? []),
+              { matcher: 'Bash', hooks: [this.#checkBash] },
+            ],
+          },
         },
-      },
-    })
-    for await (const msg of this.#q) this.#forward(msg)
+      })
+      if (this.#restarting) {
+        this.#restarting = false
+        this.#release()
+      }
+      try {
+        for await (const msg of this.#q) this.#forward(msg)
+      } catch (err) {
+        if (!this.#restarting) throw err
+      }
+      if (!this.#restarting) return
+      this.#log('restarted the SDK query to load the workspace CLAUDE.md')
+    }
+  }
+
+  /** Checks out repos, reports the workspace, and makes their skills and
+   * CLAUDE.md the agent's: skills at once, CLAUDE.md by restarting the
+   * query when the session is next idle. Messages wait meanwhile. */
+  async checkout(repos: string[]): Promise<Checkout | null> {
+    const ws = this.#opts.workspace
+    if (!ws) return null
+    this.#holds++
+    try {
+      const result = await ws.checkout(repos)
+      this.#opts.send({ type: 'workspace', repos: result.repos, skills: result.skills })
+      if (result.skills.length) {
+        try {
+          await this.#q?.reloadSkills()
+        } catch (err) {
+          this.#log(`reload skills: ${String(err)}`)
+        }
+      }
+      if (result.claudeMdChanged) this.#restartPending = true
+      return result
+    } catch (err) {
+      this.#log(`checkout ${repos.join(', ')}: ${String(err)}`)
+      return null
+    } finally {
+      this.#release()
+      this.#maybeRestart()
+    }
+  }
+
+  #release(): void {
+    this.#holds--
+    this.#wake?.()
+  }
+
+  /** Restarts the query if CLAUDE.md changed and nothing would be cut off:
+   * no turn and no background task running. */
+  #maybeRestart(): void {
+    if (!this.#restartPending || this.#restarting || !this.#q) return
+    if (this.#turn !== 'idle' || this.#tasks.length || this.#holds) return
+    this.#restartPending = false
+    this.#restarting = true
+    this.#holds++
+    this.#q.close()
   }
 
   /** Acts on a frame from the controller. */
   async handle(frame: DownFrame): Promise<void> {
     switch (frame.type) {
+      case 'checkout':
+        await this.checkout(frame.repos)
+        return
       case 'user':
         if (this.#seen.has(frame.messageId)) return
         this.#seen.add(frame.messageId)
@@ -254,15 +333,20 @@ export class Host {
     }
   }
 
-  /** The prompt stream: a message counts as delivered when the SDK pulls it. */
-  async *#input(): AsyncGenerator<SDKUserMessage> {
+  /** The prompt stream: a message counts as delivered when the SDK pulls it.
+   * A stream whose query was restarted stops before taking another. */
+  async *#input(gen: number): AsyncGenerator<SDKUserMessage> {
     for (;;) {
-      const next = this.#queue.shift()
-      if (!next) {
-        await new Promise<void>((resolve) => (this.#wake = resolve))
-        this.#wake = null
+      if (gen !== this.#gen) return
+      if (this.#holds > 0 || !this.#queue.length) {
+        // Cleared only if still ours: after a restart the new stream's may
+        // be there.
+        let wake!: () => void
+        await new Promise<void>((resolve) => (this.#wake = wake = resolve))
+        if (this.#wake === wake) this.#wake = null
         continue
       }
+      const next = this.#queue.shift()!
       this.#opts.send({ type: 'delivered', messageId: next.messageId })
       if (!this.#sdkReportsState) this.#setState('running', this.#tasks, this.#mode)
       yield {
@@ -282,6 +366,7 @@ export class Host {
     if (msg.type === 'system') {
       switch (msg.subtype) {
         case 'init':
+          this.#sessionId = msg.session_id
           this.#opts.saveSessionId(msg.session_id)
           this.#setMode(msg.permissionMode)
           break
@@ -321,6 +406,7 @@ export class Host {
     this.#tasks = tasks
     this.#mode = mode
     this.#opts.send({ type: 'state', turn, tasks, mode })
+    this.#maybeRestart()
   }
 
   /** Refuses Bash commands agent-hub never allows, telling the model why and

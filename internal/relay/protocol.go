@@ -44,6 +44,10 @@ type up struct {
 	Branch   string   `json:"branch"`
 	Commands []string `json:"commands"`
 	Expected string   `json:"expected"`
+	// A workspace frame: the thread's repos as agent-host checked them out,
+	// and the skills it linked from them.
+	Repos  []workspaceRepo  `json:"repos"`
+	Skills []workspaceSkill `json:"skills"`
 }
 
 // Limits on a handoff card, so one cannot fill the transcript.
@@ -60,6 +64,45 @@ func (f up) validUserAction() bool {
 	}
 	for _, c := range f.Commands {
 		if c == "" || len(c) > maxCardText {
+			return false
+		}
+	}
+	return true
+}
+
+// workspaceRepo is one of the thread's repos in the workspace: its directory
+// under /workspace, or why it could not be checked out.
+type workspaceRepo struct {
+	Repo  string `json:"repo"`
+	Dir   string `json:"dir"`
+	Error string `json:"error"`
+}
+
+// workspaceSkill is a skill linked from a repo, by the name the agent calls
+// it: the repo's directory, a dash, and the skill's directory.
+type workspaceSkill struct {
+	Name        string `json:"name"`
+	Repo        string `json:"repo"`
+	Description string `json:"description"`
+}
+
+// Limits on a workspace frame.
+const (
+	maxWorkspaceRepos  = 100
+	maxWorkspaceSkills = 1000
+)
+
+func (f up) validWorkspace() bool {
+	if f.Seq <= 0 || f.Repos == nil || f.Skills == nil || len(f.Repos) > maxWorkspaceRepos || len(f.Skills) > maxWorkspaceSkills {
+		return false
+	}
+	for _, r := range f.Repos {
+		if !fullName.MatchString(r.Repo) || len(r.Dir) > 255 || len(r.Error) > maxCardText || (r.Dir == "") == (r.Error == "") {
+			return false
+		}
+	}
+	for _, s := range f.Skills {
+		if s.Name == "" || len(s.Name) > 255 || !fullName.MatchString(s.Repo) || len(s.Description) > maxCardText {
 			return false
 		}
 	}
@@ -106,6 +149,8 @@ func parseUp(raw []byte) (up, error) {
 		}
 	case "user_action":
 		ok = f.validUserAction()
+	case "workspace":
+		ok = f.validWorkspace()
 	case "policy_denied":
 		ok = f.Seq > 0 && f.ToolName != "" && f.Rule != "" && isObject(f.Input)
 	case "error":
@@ -153,6 +198,14 @@ type userFrame struct {
 	Type      string `json:"type"`
 	MessageID int64  `json:"messageId"`
 	Text      string `json:"text"`
+}
+
+// checkoutFrame names repos (owner/name) for agent-host to check out into the
+// workspace. It comes before the user frame that asked for them, and with
+// all of the thread's repos after each hello.
+type checkoutFrame struct {
+	Type  string   `json:"type"`
+	Repos []string `json:"repos"`
 }
 
 type interruptFrame struct {

@@ -7,8 +7,9 @@ import { dirname, join } from 'node:path'
 import { query, type PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import { Forwarder } from './ghforward.ts'
 import { Host } from './host.ts'
-import { agentHubServer, agentHubTools, serverName } from './mcp.ts'
+import { agentHubServer, agentHubTools, controllerRepos, serverName } from './mcp.ts'
 import { Relay } from './relay.ts'
+import { Workspace } from './workspace.ts'
 
 function required(name: string): string {
   const v = process.env[name]
@@ -46,9 +47,21 @@ const env: Record<string, string | undefined> = {
 delete env.SESSION_TOKEN
 
 let relay: Relay
-const host = new Host({
+const workspaceRepos = new Workspace(workspace)
+const addRepo = controllerRepos(controllerUrl, token)
+const host: Host = new Host({
   query,
   resume,
+  workspace: workspaceRepos,
+  // agent-hub's own tools, which only raise cards or check out repos: never
+  // a permission prompt for them. A new server for each query (a restart
+  // makes one), as an instance serves one.
+  mcpServers: () => ({
+    [serverName]: agentHubServer((frame) => relay.send(frame), {
+      add: addRepo,
+      checkout: (repos) => host.checkout(repos),
+    }),
+  }),
   options: {
     cwd: workspace,
     permissionMode: (process.env.START_MODE || 'acceptEdits') as PermissionMode,
@@ -58,9 +71,6 @@ const host = new Host({
     model: process.env.MODEL || undefined,
     env,
     stderr: (line) => process.stderr.write(line),
-    // agent-hub's own tools, which only raise cards: never a permission
-    // prompt for them.
-    mcpServers: { [serverName]: agentHubServer((frame) => relay.send(frame)) },
     allowedTools: agentHubTools,
   },
   send: (frame) => relay.send(frame),

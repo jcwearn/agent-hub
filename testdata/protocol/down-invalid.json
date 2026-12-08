@@ -14,5 +14,9 @@
   { "type": "permission_decision", "id": "x", "allow": true, "mode": "bypassPermissions" },
   { "type": "permission_decision", "id": "x", "allow": false, "mode": "acceptEdits" },
   { "type": "permission_decision", "id": "x", "allow": false, "answers": { "q": "a" } },
-  { "type": "permission_decision", "id": "x", "allow": true, "remember": "yes" }
+  { "type": "permission_decision", "id": "x", "allow": true, "remember": "yes" },
+  { "type": "checkout" },
+  { "type": "checkout", "repos": "octo/app" },
+  { "type": "checkout", "repos": ["app"] },
+  { "type": "checkout", "repos": ["octo/../../etc"] }
 ]

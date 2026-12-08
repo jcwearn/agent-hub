@@ -136,3 +136,34 @@ func (r *Registry) Loaded() bool {
 	defer r.mu.RUnlock()
 	return r.loaded
 }
+
+// List returns every repo, sorted by full name.
+func (r *Registry) List() []Repo {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	repos := make([]Repo, 0, len(r.repos))
+	for _, repo := range r.repos {
+		repos = append(repos, repo)
+	}
+	slices.SortFunc(repos, func(a, b Repo) int { return strings.Compare(strings.ToLower(a.FullName), strings.ToLower(b.FullName)) })
+	return repos
+}
+
+// Resolve finds a repo by its full name (owner/name) or, when only one repo
+// has it, by its name alone, in any case.
+func (r *Registry) Resolve(name string) (Repo, bool) {
+	if strings.Contains(name, "/") {
+		return r.Lookup(name)
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var found Repo
+	n := 0
+	for _, repo := range r.repos {
+		if _, short, _ := strings.Cut(repo.FullName, "/"); strings.EqualFold(short, name) {
+			found = repo
+			n++
+		}
+	}
+	return found, n == 1
+}

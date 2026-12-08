@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jcwearn/agent-hub/internal/broker"
+	"github.com/jcwearn/agent-hub/internal/github"
 	"github.com/jcwearn/agent-hub/internal/relay"
 	"github.com/jcwearn/agent-hub/internal/sessions"
 	"github.com/jcwearn/agent-hub/internal/store"
@@ -32,6 +33,13 @@ type ChatStore interface {
 	AnswerHandoff(ctx context.Context, threadID int64, requestID, response, text, by string,
 		compose func(store.Handoff) string) (store.Handoff, store.Message, []store.Event, error)
 	Audit(ctx context.Context, e store.AuditEvent) (store.AuditEvent, error)
+	AddThreadRepos(ctx context.Context, threadID int64, repos []string, by string) ([]string, error)
+}
+
+// Repos is the registry of repos agents may work in.
+type Repos interface {
+	List() []github.Repo
+	Resolve(name string) (github.Repo, bool)
 }
 
 // Sessions starts and stops session pods.
@@ -43,6 +51,7 @@ type Sessions interface {
 // Agents reaches the agent-host of a thread's live session.
 type Agents interface {
 	SendUser(ctx context.Context, threadID int64, m store.Message) error
+	Checkout(ctx context.Context, threadID int64, repos []string) error
 	Interrupt(ctx context.Context, threadID int64) error
 	StopTask(ctx context.Context, threadID int64, taskID string) error
 	SetModel(ctx context.Context, threadID int64, model string) error
@@ -56,6 +65,8 @@ type Chat struct {
 	Sessions Sessions
 	Agents   Agents
 	Broker   *broker.Broker
+	// Repos is nil without a GitHub App: then no repo can be checked out.
+	Repos Repos
 	// PingEvery is how often an idle event stream gets a comment line, to
 	// keep proxies from closing it. Zero means 20 seconds.
 	PingEvery time.Duration
@@ -66,6 +77,8 @@ const (
 	maxMessageBody = 4*store.MaxMessageLen + maxBody
 	// replayPage is how many events one query replays.
 	replayPage = 500
+	// maxMessageRepos is how many repos one message may name.
+	maxMessageRepos = 10
 )
 
 func (s *Server) chatRoutes(mux *http.ServeMux) {
@@ -83,6 +96,17 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	for pattern, h := range routes {
 		mux.HandleFunc(pattern, s.withChat(h))
 	}
+	mux.HandleFunc("GET /api/repos", s.listRepos)
+}
+
+// listRepos lists the repos a message can name: those the GitHub App is
+// installed on.
+func (s *Server) listRepos(w http.ResponseWriter, _ *http.Request) {
+	repos := []github.Repo{}
+	if s.opts.Chat != nil && s.opts.Chat.Repos != nil {
+		repos = s.opts.Chat.Repos.List()
+	}
+	writeJSON(w, http.StatusOK, repos)
 }
 
 // withChat answers 503 when sessions are off, and 404 for a missing thread.
@@ -122,15 +146,22 @@ func writeAgentError(w http.ResponseWriter, r *http.Request, err error) {
 type messageBody struct {
 	ClientID string `json:"clientId"`
 	Text     string `json:"text"`
+	// Repos are the repos the message names (@repo), by owner/name or name.
+	Repos []string `json:"repos"`
 }
 
 // postMessage queues a message and makes sure a session is up to take it.
 // It answers 202 with the message, still queued: the transcript reports its
-// delivery. A retry with the same clientId changes nothing.
+// delivery. A retry with the same clientId changes nothing. Repos it names
+// become the thread's, and are checked out before the agent reads it.
 func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	chat, id, user := s.opts.Chat, s.chatID(r), userFrom(r.Context())
 	var body messageBody
 	if !decodeLimit(w, r, &body, maxMessageBody) {
+		return
+	}
+	repos, ok := s.resolveRepos(w, body.Repos)
+	if !ok {
 		return
 	}
 	msg, ev, err := chat.Store.CreateMessage(r.Context(), id, body.ClientID, body.Text, user)
@@ -141,7 +172,47 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	if ev != nil {
 		chat.Broker.PublishEvent(*ev)
 	}
+	if len(repos) > 0 {
+		added, err := chat.Store.AddThreadRepos(r.Context(), id, repos, user)
+		if err != nil {
+			writeStoreError(w, r, err)
+			return
+		}
+		// A host not yet connected is sent all of the thread's repos when
+		// it says hello, before the queued messages.
+		if len(added) > 0 {
+			if err := chat.Agents.Checkout(r.Context(), id, added); err != nil && !errors.Is(err, relay.ErrNotConnected) {
+				slog.Warn("send checkout", "thread", id, "repos", added, "err", err)
+			}
+		}
+	}
 	s.deliver(w, r, msg)
+}
+
+// resolveRepos finds each repo a message names in the registry, by its full
+// name, and answers 422 for one it does not have.
+func (s *Server) resolveRepos(w http.ResponseWriter, names []string) ([]string, bool) {
+	if len(names) == 0 {
+		return nil, true
+	}
+	if len(names) > maxMessageRepos {
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("a message can name at most %d repos", maxMessageRepos))
+		return nil, false
+	}
+	if s.opts.Chat.Repos == nil {
+		writeError(w, http.StatusUnprocessableEntity, "agent-hub has no GitHub App, so it cannot check out repos")
+		return nil, false
+	}
+	var repos []string
+	for _, n := range names {
+		repo, ok := s.opts.Chat.Repos.Resolve(n)
+		if !ok {
+			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("%s is not a repo agent-hub can work in", n))
+			return nil, false
+		}
+		repos = append(repos, repo.FullName)
+	}
+	return repos, true
 }
 
 // deliver makes sure a session is up to take a queued message, and answers

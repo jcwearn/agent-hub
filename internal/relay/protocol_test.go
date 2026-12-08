@@ -49,6 +49,11 @@ func TestUpFixturesParse(t *testing.T) {
 		`{"type":"user_action","seq":1,"id":"x","title":"t","why":"w","expected":"e"}`,
 		`{"type":"user_action","seq":1,"id":"x","title":"","why":"w","commands":[],"expected":"e"}`,
 		`{"type":"user_action","seq":1,"id":"x","title":"t","why":"w","commands":[""],"expected":"e"}`,
+		`{"type":"workspace","seq":1,"repos":[]}`,
+		`{"type":"workspace","seq":1,"repos":[{"repo":"app","dir":"app","error":""}],"skills":[]}`,
+		`{"type":"workspace","seq":1,"repos":[{"repo":"o/app","dir":"","error":""}],"skills":[]}`,
+		`{"type":"workspace","seq":1,"repos":[{"repo":"o/app","dir":"app","error":"x"}],"skills":[]}`,
+		`{"type":"workspace","seq":1,"repos":[],"skills":[{"name":"","repo":"o/app","description":""}]}`,
 		`{"type":"hello"}`,
 		`{"type":"goodbye"}`,
 	} {
@@ -77,6 +82,7 @@ func TestDownFramesMatchFixtures(t *testing.T) {
 			Answers: map[string]string{"Which library should we use?": "date-fns"}},
 		permissionDecisionFrame{Type: "permission_decision", ID: "9c8b7a6d-5e4f-4321-8a9b-0c1d2e3f4a5b", Allow: true, Mode: "acceptEdits"},
 		permissionDecisionFrame{Type: "permission_decision", ID: "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64", Allow: true, Remember: true},
+		checkoutFrame{Type: "checkout", Repos: []string{"octo/app", "octo/infra"}},
 	}
 	var want []map[string]any
 	for _, raw := range fixtures(t, "down.json") {

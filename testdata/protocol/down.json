@@ -31,5 +31,6 @@
     "id": "0d6f3f8e-51a7-4b9e-8c33-2f1d0a9e7b64",
     "allow": true,
     "remember": true
-  }
+  },
+  { "type": "checkout", "repos": ["octo/app", "octo/infra"] }
 ]

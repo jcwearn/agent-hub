@@ -825,3 +825,34 @@
   - Size: about 607 MB compressed for amd64 (gzip -1 estimate), up from 369 MB in 0.17.0. A
     node pulls it once; check the pod start time at K2.
   - Next: 4.6 (`@repo` and the multi-repo workspace).
+- 2026-12-08: 4.6 (`@repo` and the multi-repo workspace) in review.
+  - **Controller**
+    - Migration `0010_thread_repos.sql`: `thread_repos(thread_id, repo, full_name, added_by)`. It is
+      0010, not 0009 as the plan said: handoffs took 0009.
+    - `GET /api/repos` lists the registry. The registry gains `List` and `Resolve`; a bare name
+      resolves only when one repo has it.
+    - `POST …/messages` accepts `repos[]`. Unknown names get 422, and so does a message naming
+      more than 10. New repos are sent as a `checkout` frame before the user frame. On hello, all
+      of the thread's repos are sent before the queued messages.
+    - `POST /session/repos` on :8081 (POST, not the plan's GET) serves `checkout_repo`. It
+      resolves the name, records the repo, and returns its full name.
+    - The `workspace` up frame is stored as a `workspace` event; the SPA ignores it until 4.7.
+  - **agent-host**
+    - `src/workspace.ts` clones into `/workspace/<name>`. An existing checkout of the same repo is
+      reused and not fetched.
+    - Names that would escape the workspace, or that clash with its own dot-directories, are
+      refused. A failed clone leaves nothing behind.
+    - Skills are linked as `<name>-<skill>`, and links to removed skills are dropped.
+    - `/workspace/CLAUDE.md` is rewritten to list the repos and `@import` each repo's
+      `CLAUDE.md` or `.claude/CLAUDE.md`.
+    - Messages are held while a checkout runs, then `reloadSkills()`.
+    - If CLAUDE.md changed, the query is closed and resumed with the session id from the last
+      init, once the turn is idle and no background task runs. The queue survives; the old
+      prompt stream stops.
+    - In-process MCP servers are built anew for each query, since an instance accepts one
+      transport.
+    - MCP tool `checkout_repo(name)`.
+  - **Not live-checked yet:** the restart with a real SDK (only fakes so far). Check at K2:
+    `@repo` in a message, a repo skill used, the CLAUDE.md answer after the restart, and
+    `checkout_repo` from the agent.
+  - Next: 4.7 (autocomplete and repo chips).

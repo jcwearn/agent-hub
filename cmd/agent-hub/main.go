@@ -172,10 +172,14 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 			Bot: cfg.GitBotName,
 		}, gh, st, reg)
 		mux.Handle("/github/", ratelimit.New(githubLimit, st, limited).Wrap(http.StripPrefix("/github", gp)))
+		mux.Handle("POST /session/repos", relay.AddRepo(st, gh.Registry))
 		slog.Info("github-proxy on", "bot", cfg.GitBotName)
 	}
-	return &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b},
-		sessions.Authenticate(st, mgr.Heartbeat, mux), nil
+	chat := &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b}
+	if gh != nil {
+		chat.Repos = gh.Registry
+	}
+	return chat, sessions.Authenticate(st, mgr.Heartbeat, mux), nil
 }
 
 // limitsFromEnv reads each session's limits on the two proxies. Rates are

@@ -48,6 +48,7 @@ const exemplars: Record<UpFrame['type'], UpFrame> = {
     commands: [],
     expected: '',
   },
+  workspace: { type: 'workspace', seq: 0, repos: [], skills: [] },
   error: { type: 'error', seq: 0, message: '' },
 }
 

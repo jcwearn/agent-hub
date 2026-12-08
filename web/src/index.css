@@ -146,11 +146,15 @@
   .prose-chat pre {
     @apply overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs;
   }
+  /* Tables: rules between rows only, figures lined up. */
   .prose-chat table {
-    @apply block overflow-x-auto text-xs;
+    @apply block overflow-x-auto text-sm tabular-nums;
   }
   .prose-chat th,
   .prose-chat td {
-    @apply border px-2 py-1 text-left;
+    @apply border-b py-1.5 pr-6 text-left last:pr-0;
+  }
+  .prose-chat th {
+    @apply font-medium text-muted-foreground;
   }
 }

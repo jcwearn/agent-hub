@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Bot, ChevronRight, CircleAlert, FileText, LoaderCircle, Wrench } from 'lucide-react'
+import { Bot, ChevronRight, CircleAlert, FileText, LoaderCircle } from 'lucide-react'
 import { attachmentUrl, isImage, type Attachment } from '@/lib/api'
 import type { Item } from '@/lib/transcript'
 import { HandoffCard } from './HandoffCard'
@@ -7,7 +7,7 @@ import { PermissionCard } from './PermissionCard'
 import { PlanCard } from './PlanCard'
 import { Prose } from './Prose'
 import { QuestionCard } from './QuestionCard'
-import { elapsed, group, icons, summary, type ToolItem } from './steps'
+import { elapsed, group, summary, type ToolItem } from './steps'
 import { ToolCard } from './ToolCard'
 
 export function MessageList({
@@ -55,7 +55,6 @@ function Steps({ tools }: { tools: ToolItem[] }) {
   const failed = tools.some((t) => t.result?.isError)
   const last = tools[tools.length - 1]
   const running = !last.result
-  const Icon = icons[last.name] ?? Wrench
   return (
     <details className="group/steps" open={failed || undefined}>
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-1 py-1 text-sm text-muted-foreground select-none hover:text-foreground">
@@ -66,9 +65,8 @@ function Steps({ tools }: { tools: ToolItem[] }) {
         <span className="shrink-0">
           {running ? `Running step ${tools.length}` : `Ran ${tools.length} steps`}
         </span>
-        <Icon className="size-3.5 shrink-0" aria-hidden />
-        <span className="min-w-0 flex-1 truncate font-mono text-xs">
-          {last.name} {summary(last.name, last.input)}
+        <span className="min-w-0 flex-1 truncate text-muted-foreground/70">
+          {summary(last.name, last.input) || last.name}
         </span>
         {running && <LoaderCircle className="size-4 shrink-0 animate-spin" aria-label="Running" />}
         {failed && (

@@ -54,7 +54,7 @@ describe('folded steps', () => {
     render(<MessageList threadId={1} items={[tool('1', ok), tool('2', ok)]} streaming="" />)
     const details = screen.getByText('Ran 2 steps').closest('details')!
     expect(details.open).toBe(false)
-    expect(details.querySelector('summary')!.textContent).toContain('Bash echo 2')
+    expect(details.querySelector('summary')!.textContent).toContain('echo 2')
     expect(details.querySelectorAll('ol > li')).toHaveLength(2)
   })
 

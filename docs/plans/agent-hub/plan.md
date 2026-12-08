@@ -107,7 +107,7 @@ Enforcement is layered. The platform layers are the security boundary; Claude Co
 | Open PRs, edit its own PRs, comment on PRs and issues, open issues | Close a PR or issue it didn't open | Push to default or protected branches; delete branches, tags or refs |
 | Read CI logs; re-run failed jobs | Add or remove labels (labels can drive release workflows) | Delete or transfer repos; change settings, rulesets, collaborators, secrets, webhooks, deploy keys or Actions config |
 | WebFetch, WebSearch; `kubectl get/logs/describe` (read-only) | | Create releases or tags; delete issues, comments or packages |
-| `checkout_repo` within the registry | Pushes adding or changing an ExternalSecret that reads a key outside its own `<namespace>.` prefix (`shared.*`, another namespace's key) or from `bitwarden-cloudflare` (see below) | Any repo outside the registry; any write to the cluster; any Bitwarden access (no machine-account token reaches the sandbox); decrypting the SOPS files left in homeassistant-config and udm-pro (no private key exists anywhere it can reach) |
+| `checkout_repo` within the registry | A secret card for an ExternalSecret that reads a key outside its own `<namespace>.` prefix (`shared.*`, another namespace's key) or from `bitwarden-cloudflare`: the card is an approval first (see below). The push itself is not gated; PR review is the real gate | Any repo outside the registry; any write to the cluster; any Bitwarden access (no machine-account token reaches the sandbox); decrypting the SOPS files left in homeassistant-config and udm-pro (no private key exists anywhere it can reach) |
 
 ## Human-in-the-loop: approvals, handoffs, secrets
 
@@ -123,9 +123,10 @@ Every "the agent needs me" moment falls into one of three tiers. Each appears as
    - This is also the universal fallback when a tier-3 request below doesn't fit.
 3. **Secret handoff: values never pass through agent-hub.** Secrets live in Bitwarden Secrets Manager and External Secrets Operator syncs them into the cluster through a read-only machine account. I set every value in the Bitwarden web UI, as with `/add-secret` today. No write-capable Bitwarden token exists in agent-hub, so there is nothing for a compromised controller or sandbox to misuse.
    - The agent writes the ExternalSecret on its branch, following k3s-cluster's `/add-secret` (names `<namespace>.<secret>.<key>`, or an existing `shared.<name>.<key>`), and opens the PR as a draft.
-   - MCP tool `request_secret(repo, branch, externalsecret_path, keys[{bitwarden_name, description, kind: entered|random}])`. The controller reads the ExternalSecret from the branch and refuses the card unless the keys match its `remoteRef`s, the store is `bitwarden`, and every name either has the ExternalSecret's own namespace prefix or is approved under tier 1.
+   - MCP tool `request_secret(repo, branch, externalsecret_path, keys[{bitwarden_name, description, kind: entered|random}])`. The controller reads the ExternalSecret from the branch and refuses the card unless the keys match its `remoteRef`s and the store is `bitwarden` or `bitwarden-cloudflare`. A key outside the ExternalSecret's own namespace prefix, or any key from `bitwarden-cloudflare`, turns the card into an approval first: Created and Declined appear only after I approve.
+   - An agent that pushes an ExternalSecret without calling `request_secret` raises no card. That is caught only at my PR review, which is why `/add-secret` tells agents to call it.
    - The card shows the project (`k3s-cluster`), each Bitwarden name with a copy button, what the value is, a link to the vault, and for `random` keys the local command `openssl rand -hex 32 | tr -d '\n' | pbcopy`. It has no input field, and the API rejects any value field. Responses: **Created**, **Declined + reason**.
-   - After **Created** the PR can leave draft. After merge, ESO syncs a new ExternalSecret on creation, so the agent confirms `SecretSynced` with its read-only `kubectl` and reports it in the thread. A changed value needs a force-sync, which is a write to the cluster, so that is a handoff card with the `kubectl annotate ... force-sync` command.
+   - After **Created** the PR can leave draft. The controller polls the PR (about once a minute); on merge it queues a message that starts a turn. ESO syncs a new ExternalSecret on creation, so the agent confirms `SecretSynced` with its read-only `kubectl` and reports it in the thread. A changed value needs a force-sync, which is a write to the cluster, so that is a handoff card with the `kubectl annotate ... force-sync` command.
    - The audit log records repo, branch, ExternalSecret path, Bitwarden names and the decision.
    - **Why the cross-namespace row in the approval tier:** `ClusterSecretStore/bitwarden` has no namespace conditions, so any merged ExternalSecret can copy any cluster credential into any namespace. My PR review is the real gate; the approval card makes the risky reference impossible to miss.
    - **Other secret kinds** are handoffs: GitHub Actions secrets (`gh secret set NAME --repo ...`, which prompts for the value), the gitignored `secrets.enc.env` in the infra repos, and the SOPS files in homeassistant-config and udm-pro (the `sops` command to run locally).
@@ -137,7 +138,8 @@ Every "the agent needs me" moment falls into one of three tiers. Each appears as
 - `messages`
 - `turns`: status, usage, failure_reason
 - `events`: seq'd SDK messages (jsonb), the source of the transcript and SSE replay
-- `approvals`: kind plan|permission|github_action|user_action|secret (secret rows hold metadata only, never values); pending, approved, rejected or expired; decided_by
+- `approvals`: kind plan|permission|github_action|user_action; pending, approved, rejected or expired; decided_by
+- `secret_requests`: one row per secret card, metadata only (repo, branch, path, namespace, Bitwarden names); no column can hold a value
 - `sessions`: pod, PVC, state, last_active
 - `repos`
 - `audit_events`: append-only, never updated or deleted. Fields: actor, thread, kind, target, decision, payload.
@@ -819,7 +821,55 @@ Acceptance (live, in Chrome and on the phone):
 - A new thread is titled from its first message.
 
 ### Phase 6: Secret handoff
-- Small: `request_secret` MCP tool, the ExternalSecret checks (keys match `remoteRef`s, store, namespace prefix), the secret card, the cross-namespace approval, post-merge `SecretSynced` reporting, and audit metadata. Replaces the earlier in-UI `sops --encrypt` design, which k3s-cluster's move to Bitwarden made obsolete.
+`request_secret` and the secret card. Values never pass through agent-hub (see Human-in-the-loop, tier 3). This replaces the earlier in-UI `sops --encrypt` design, which k3s-cluster's move to Bitwarden made obsolete.
+
+Planned in thread 20 (2026-12-08) as Phase 5, and renumbered to 6 when UI/UX became Phase 5. Owner decisions:
+- **The cross-namespace gate is on the card.** Risky keys (`shared.*`, another namespace's prefix, or the `bitwarden-cloudflare` store) make the card an approval first. The github-proxy is unchanged, and PR review stays the real gate.
+- **The merge signal is polled** through `BranchPR`, and the agent checks `SecretSynced` with its read-only kubectl (the session ServiceAccount can already list ExternalSecrets).
+- **New direct dependency:** `sigs.k8s.io/yaml`, already in go.mod as indirect.
+- Secret cards get their own table, as handoffs did in 4.4.
+
+Steps: 6.0–6.4 in agent-hub, one PR each, then K1 in k3s-cluster after the 6.4 release.
+
+#### 6.0 Docs (this section)
+The breakdown, the reworded capability row and tier 3, the data-model line, and progress.md.
+
+#### 6.1 The ExternalSecret check (controller: pure, plus one GitHub read)
+- `github.Client.File(repo, ref, path)` reads a file through the contents API with a read token.
+- New `internal/secrets`, pure:
+  - Parse multi-document YAML (`sigs.k8s.io/yaml`) and require exactly one `external-secrets.io/v1` ExternalSecret.
+  - The store must be the `ClusterSecretStore` `bitwarden` or `bitwarden-cloudflare`, and `dataFrom` is refused.
+  - The requested keys must equal the set of `remoteRef.key`s.
+  - The namespace comes from `metadata.namespace`, else from the `kustomization.yaml` in the same directory; otherwise the check refuses.
+  - Each key is classified `own` (`<ns>.` prefix) or `approval` (`shared.*`, another prefix, or any `bitwarden-cloudflare` key), with the reason.
+- Acceptance: table tests (a match, missing or extra keys, wrong store, `dataFrom`, the namespace from kustomization, each approval reason, multi-document files) and a client test against a fake GitHub.
+
+#### 6.2 `request_secret` end to end (agent-host, controller)
+- agent-host `mcp.ts`: `request_secret(repo, branch, externalsecret_path, keys[{bitwarden_name, description, kind: entered|random}])`, with zod limits. It is synchronous like `checkout_repo`: it POSTs `/session/secrets` on `:8081` and returns either the refusal or "card #N raised; open the PR as a draft; the answer arrives as a message". Added to `allowedTools`.
+- Migration `0012_secret_requests.sql`: `secret_requests(thread_id, request_id, repo, branch, path, namespace, keys jsonb, status needs_approval|pending|created|declined|synced_notified, pr_number, decided_by, ...)`. Metadata only.
+- The controller runs 6.1's check against the branch head, records the row and its event, and audits kind `secret`, refusals included.
+- `POST /api/threads/{id}/secrets/{requestId}`:
+  - Takes `{response: approve|created|declined, reason?}`, decoded with `DisallowUnknownFields`, so a `value` field (or any other) gets 400.
+  - `approve` only from `needs_approval`; `created` and `declined` only from `pending`.
+  - Created and Declined queue a message through the handoffs' `deliver` path, with any reason fenced as untrusted. Each decision is audited.
+- The tool's description sends other secret kinds (GitHub Actions secrets, `secrets.enc.env`, SOPS) and changed values (force-sync) to `request_user_action` handoffs.
+- Acceptance: a host test (the tool posts and returns the refusal or the card); chat and store tests (the check's outcomes, the state transitions, 409 on a repeat, the queued and fenced message, the audit rows); **a test that a body with a value field gets 400**.
+
+#### 6.3 SecretCard (SPA)
+- Approval stage: each risky key with its reason; Approve and Decline.
+- Secret stage: the repo, branch and path; each Bitwarden name with a copy button and its description; for `random` keys, `openssl rand -hex 32 | tr -d '\n' | pbcopy`. A vault link from an optional `BITWARDEN_VAULT_URL` (default `https://vault.bitwarden.com`). **Created** and **Declined** (with a reason). No input field for values.
+- `transcript.ts` handles the `secret_request` and decision events. It follows the Phase 5 look: amber while it needs me, folded once decided.
+- Acceptance: RTL tests for both stages' POST bodies, a check that the card has no value input, a usable layout at 390px, and a preview state with screenshots.
+
+#### 6.4 Merge watch and `SecretSynced` (controller)
+- The reconcile loop polls the branch PR of each `created` request (`BranchPR`, about every 60s, configurable).
+- On merge it marks the row and queues "PR #N merged: confirm ExternalSecret <ns>/<name> is SecretSynced with kubectl and report", which starts or resumes the session. A PR closed without merging ends the watch quietly.
+- Acceptance: manager tests with a fake GitHub (merged gives one message; open gives none; closed gives none) and a test that a restart doesn't send the message twice.
+
+#### K1 Deploy and teach the flow (k3s-cluster; after the 6.4 release)
+- Both image digests, and `BITWARDEN_VAULT_URL` in the deployment env if wanted. No new secrets or RBAC.
+- `/add-secret` (and CLAUDE.md if needed): from an agent-hub session, write the ExternalSecret, push, open a draft PR, call `request_secret`, and leave draft only after Created.
+
 - Acceptance:
   - An agent adding a new app to k3s-cluster writes the ExternalSecret and raises a card; I create the values in Bitwarden from my phone; after merge the agent reports the ExternalSecret `SecretSynced`.
   - An ExternalSecret reading `shared.*`, another namespace's key, or `bitwarden-cloudflare` raises an approval card and stays blocked until I decide.

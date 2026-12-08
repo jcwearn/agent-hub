@@ -18,7 +18,7 @@ export function MessageList({
 }) {
   return (
     <ol className="mx-auto flex max-w-3xl flex-col gap-3 p-3 md:p-6" aria-label="Transcript">
-      {items.map((item) => (
+      {items.filter(shown).map((item) => (
         <li key={key(item)}>
           <Entry threadId={threadId} item={item} />
         </li>
@@ -30,6 +30,13 @@ export function MessageList({
       )}
     </ol>
   )
+}
+
+/** The handoff tool's own call is left out: its HandoffCard says it all. */
+const handoffTool = 'mcp__agent-hub__request_user_action'
+
+function shown(item: Item): boolean {
+  return !(item.kind === 'tool' && item.name === handoffTool)
 }
 
 function key(item: Item): string {

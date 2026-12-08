@@ -408,8 +408,14 @@ const fakeGit: Git = async (args, dir) => {
     '/workspace/infra: remote get-url origin': 'git@github.com:octo/infra',
     '/workspace/infra: branch --show-current': 'main',
     '/workspace/agent: rev-parse --abbrev-ref @{push}': 'origin/agent/fix',
+    // Branches on GitHub: renovate/x and main exist; anything else is new,
+    // except in /workspace/offline, where git cannot reach the remote.
+    '/workspace/app: ls-remote --heads origin refs/heads/renovate/x': 'abc\trefs/heads/renovate/x',
+    '/workspace/infra: ls-remote --heads origin refs/heads/main': 'def\trefs/heads/main',
+    '/workspace/offline: remote get-url origin': 'https://github.com/octo/app.git',
   }
-  return answers[key] ?? ''
+  if (args[0] === 'ls-remote' && dir !== '/workspace/offline') return answers[key] ?? ''
+  return answers[key] ?? null
 }
 
 test('owner/name from GitHub remote URLs', () => {
@@ -421,7 +427,7 @@ test('owner/name from GitHub remote URLs', () => {
 })
 
 test('approvals are completed from git in the directory the command runs in', async () => {
-  const got = await resolveApprovals(
+  const { approvals: got, refused } = await resolveApprovals(
     [
       { action: 'push', remote: '', target: '' },
       { action: 'push', remote: 'origin', target: 'HEAD', dir: '../infra' },
@@ -433,6 +439,7 @@ test('approvals are completed from git in the directory the command runs in', as
     '/workspace/app',
     fakeGit,
   )
+  assert.equal(refused, undefined)
   assert.deepEqual(got, [
     {
       action: 'push',
@@ -456,6 +463,47 @@ test('approvals are completed from git in the directory the command runs in', as
         'run the deploy.yml workflow (agent-hub could not tell which repo, so GitHub may refuse it)',
     },
   ])
+})
+
+test('a push that would create a branch outside agent/ is refused, not asked about', async () => {
+  const created = await resolveApprovals(
+    [{ action: 'push', remote: 'origin', target: 'k1-check/approval' }],
+    '/workspace/app',
+    fakeGit,
+  )
+  assert.deepEqual(created.approvals, [])
+  assert.equal(created.refused?.rule, 'git-push-new-branch')
+  assert.match(created.refused!.reason, /k1-check\/approval does not exist in Octo\/App/)
+
+  // When git cannot tell, the card still asks and the proxy decides.
+  const unknown = await resolveApprovals(
+    [{ action: 'push', remote: 'origin', target: 'k1-check/approval' }],
+    '/workspace/offline',
+    fakeGit,
+  )
+  assert.equal(unknown.refused, undefined)
+  assert.equal(unknown.approvals[0]?.target, 'refs/heads/k1-check/approval')
+
+  // Through the hook: denied and reported like any policy refusal.
+  const { fake, sent } = harness(undefined, fakeGit)
+  const hook = fake.options.hooks!.PreToolUse![0]!.hooks[0]!
+  const out = (await hook(
+    {
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: 'git push origin k1-check/approval' },
+      tool_use_id: 't9',
+      cwd: '/workspace/app',
+    } as never,
+    't9',
+    { signal: new AbortController().signal },
+  )) as { hookSpecificOutput: { permissionDecision: string } }
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny')
+  assert.deepEqual(
+    sent.map((f) => [f.type, (f as { rule?: string }).rule]),
+    [['policy_denied', 'git-push-new-branch']],
+  )
+  fake.end()
 })
 
 test('a GitHub action that needs approval is asked about first, and its card names it', async () => {

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Square } from 'lucide-react'
+import { FolderTree, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { Mode } from '@/lib/api'
 import type { RateLimit, SessionState, Task } from '@/lib/transcript'
@@ -44,6 +44,7 @@ export function SessionBar({
   onModel,
   onMode,
   onStop,
+  onFiles,
 }: {
   session: SessionState
   reason?: string
@@ -54,6 +55,8 @@ export function SessionBar({
   onModel: (model: string) => Promise<void>
   onMode: (mode: Mode) => Promise<void>
   onStop: () => Promise<void>
+  /** Opens the workspace's files and changes. */
+  onFiles?: () => void
 }) {
   const [error, setError] = useState<string | null>(null)
   const live = session === 'starting' || session === 'running' || session === 'idle'
@@ -86,6 +89,19 @@ export function SessionBar({
           <Square />
           {/* On a phone the icon alone, so the bar fits one line. */}
           <span className="hidden md:inline">Stop session</span>
+        </Button>
+      )}
+      {onFiles && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs"
+          aria-label="Files"
+          title="Files and changes"
+          onClick={onFiles}
+        >
+          <FolderTree />
+          <span className="hidden md:inline">Files</span>
         </Button>
       )}
       <select

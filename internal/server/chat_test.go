@@ -88,6 +88,7 @@ var testRepos = fakeRepos{{FullName: "octo/App", DefaultBranch: "main"}, {FullNa
 
 type chatRig struct {
 	st       *store.Store
+	relay    *relay.Relay
 	sessions *fakeSessions
 	chat     *Chat
 	ui       string
@@ -127,7 +128,7 @@ func newChatRig(t *testing.T) *chatRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &chatRig{st: st, sessions: fs, chat: chat, ui: ui, host: host, hostURL: "ws" + strings.TrimPrefix(host, "http") + "/session/ws", thread: th}
+	return &chatRig{st: st, relay: rel, sessions: fs, chat: chat, ui: ui, host: host, hostURL: "ws" + strings.TrimPrefix(host, "http") + "/session/ws", thread: th}
 }
 
 func (r *chatRig) path(suffix string) string {

@@ -18,5 +18,7 @@
   { "type": "checkout" },
   { "type": "checkout", "repos": "octo/app" },
   { "type": "checkout", "repos": ["app"] },
-  { "type": "checkout", "repos": ["octo/../../etc"] }
+  { "type": "checkout", "repos": ["octo/../../etc"] },
+  { "type": "files", "id": "f1", "op": "rm", "path": "app" },
+  { "type": "files", "op": "fs_list", "path": "app" }
 ]

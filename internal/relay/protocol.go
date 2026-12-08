@@ -48,6 +48,10 @@ type up struct {
 	// and the skills it linked from them.
 	Repos  []workspaceRepo  `json:"repos"`
 	Skills []workspaceSkill `json:"skills"`
+	// A files_result frame answers a files request: its result, or why it
+	// has none.
+	Result json.RawMessage `json:"result"`
+	Error  string          `json:"error"`
 }
 
 // Limits on a handoff card, so one cannot fill the transcript.
@@ -156,6 +160,8 @@ func parseUp(raw []byte) (up, error) {
 	case "error":
 		var s string
 		ok = f.Seq > 0 && json.Unmarshal(f.Message, &s) == nil
+	case "files_result":
+		ok = f.ID != "" && (f.Error == "") == isObject(f.Result)
 	default:
 		return f, fmt.Errorf("unknown frame type %q", f.Type)
 	}
@@ -216,6 +222,17 @@ func newUserFrame(m store.Message) userFrame {
 		f.Attachments = append(f.Attachments, attachmentRef{ID: a.ID, Name: a.Name, MediaType: a.MediaType, Size: a.Size})
 	}
 	return f
+}
+
+// filesFrame asks agent-host about its workspace, outside the transcript:
+// fs_list a directory, fs_read a file, or git_diff a repo. It answers with a
+// files_result frame of the same id.
+type filesFrame struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Op   string `json:"op"`
+	Path string `json:"path,omitempty"`
+	Repo string `json:"repo,omitempty"`
 }
 
 // checkoutFrame names repos (owner/name) for agent-host to check out into the

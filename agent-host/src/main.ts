@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { query, type PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import { controllerAttachments, messageContent } from './attachments.ts'
+import { Files } from './files.ts'
 import { Forwarder } from './ghforward.ts'
 import { Host } from './host.ts'
 import { agentHubServer, agentHubTools, controllerRepos, serverName } from './mcp.ts'
@@ -55,6 +56,7 @@ const host: Host = new Host({
   query,
   resume,
   workspace: workspaceRepos,
+  files: new Files(workspace),
   content: (messageId, text, refs) =>
     messageContent(workspace, messageId, text, refs, fetchAttachment),
   // agent-hub's own tools, which only raise cards or check out repos: never

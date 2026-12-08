@@ -54,6 +54,9 @@ func TestUpFixturesParse(t *testing.T) {
 		`{"type":"workspace","seq":1,"repos":[{"repo":"o/app","dir":"","error":""}],"skills":[]}`,
 		`{"type":"workspace","seq":1,"repos":[{"repo":"o/app","dir":"app","error":"x"}],"skills":[]}`,
 		`{"type":"workspace","seq":1,"repos":[],"skills":[{"name":"","repo":"o/app","description":""}]}`,
+		`{"type":"files_result","result":{}}`,
+		`{"type":"files_result","id":"f","result":{},"error":"x"}`,
+		`{"type":"files_result","id":"f"}`,
 		`{"type":"hello"}`,
 		`{"type":"goodbye"}`,
 	} {
@@ -87,6 +90,8 @@ func TestDownFramesMatchFixtures(t *testing.T) {
 			{ID: 7, Name: "error.png", MediaType: "image/png", Size: 48213},
 			{ID: 8, Name: "build.log", MediaType: "text/plain", Size: 1200},
 		}},
+		filesFrame{Type: "files", ID: "f1", Op: FilesList, Path: "app"},
+		filesFrame{Type: "files", ID: "f3", Op: FilesDiff, Repo: "app"},
 	}
 	var want []map[string]any
 	for _, raw := range fixtures(t, "down.json") {

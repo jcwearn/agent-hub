@@ -25,6 +25,7 @@ import type {
   Approval,
   AttachmentRef,
   DownFrame,
+  FilesFrame,
   PermissionDecisionFrame,
   StateFrame,
 } from './protocol.ts'
@@ -44,6 +45,9 @@ export interface HostOptions {
   /** Builds a message's content with its attachments; without it they are
    * left out. */
   content?: (messageId: number, text: string, refs: AttachmentRef[]) => Promise<Content>
+  /** Answers the UI's questions about the workspace; without it they get
+   * an error. */
+  files?: { answer(f: FilesFrame): Promise<{ result: object } | { error: string }> }
   /** Checks out the thread's repos; without it checkout frames are ignored. */
   workspace?: { checkout(repos: string[]): Promise<Checkout> }
   send: (frame: Outgoing) => void
@@ -306,6 +310,16 @@ export class Host {
       case 'checkout':
         await this.checkout(frame.repos)
         return
+      case 'files': {
+        // Answered on the side: a slow git must not hold up other frames.
+        const files = this.#opts.files
+        void (
+          files
+            ? files.answer(frame)
+            : Promise.resolve({ error: 'this session has no file browser' })
+        ).then((a) => this.#opts.send({ type: 'files_result', id: frame.id, ...a }))
+        return
+      }
       case 'user':
         if (this.#seen.has(frame.messageId)) return
         this.#seen.add(frame.messageId)

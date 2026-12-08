@@ -143,6 +143,24 @@ test('a failing builder still delivers the message, saying the files are missing
   await done
 })
 
+test('a files frame is answered on the side with its id', async () => {
+  const { fake, host, sent, done } = harness(undefined, undefined, {
+    files: {
+      answer: async (f) =>
+        f.path === 'app' ? { result: { path: 'app', entries: [] } } : { error: 'outside' },
+    },
+  })
+  await host.handle({ type: 'files', id: 'a', op: 'fs_list', path: 'app' })
+  await host.handle({ type: 'files', id: 'b', op: 'fs_list', path: '..' })
+  await tick()
+  assert.deepEqual(sent, [
+    { type: 'files_result', id: 'a', result: { path: 'app', entries: [] } },
+    { type: 'files_result', id: 'b', error: 'outside' },
+  ])
+  fake.end()
+  await done
+})
+
 test('a message sent again (after a reconnect) reaches the SDK once', async () => {
   const { fake, host, sent, done } = harness()
   await host.handle({ type: 'user', messageId: 1, text: 'a' })

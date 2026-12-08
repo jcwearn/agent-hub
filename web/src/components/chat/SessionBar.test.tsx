@@ -39,4 +39,22 @@ describe('SessionBar', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Stop session' }))
     expect(onStop).toHaveBeenCalled()
   })
+
+  it('opens the files panel', async () => {
+    const onFiles = vi.fn()
+    render(
+      <SessionBar
+        session="idle"
+        model=""
+        mode="default"
+        rateLimits={{}}
+        onModel={vi.fn()}
+        onMode={vi.fn()}
+        onStop={vi.fn()}
+        onFiles={onFiles}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Files' }))
+    expect(onFiles).toHaveBeenCalled()
+  })
 })

@@ -8,7 +8,7 @@
 | 1. Skeleton and deploy | Complete | 2026-12-07 | 0.1.0 live at `agents.${DOMAIN}` (k3s-cluster #1311); passkey sign-in, create and rename verified |
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
-| 4. Claude Code parity | In Progress | 2026-12-07 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster) |
+| 4. Claude Code parity | In Progress | 2026-12-07 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.2 merged (#27, #28), 4.3 in review |
 | 5. Secret handoff | Not Started | — | — |
 | 6. Audit and mobile polish | Not Started | — | — |
 | 7. Multi-agent orchestration | Not Started | — | — |
@@ -701,3 +701,36 @@
     components).
   - Not yet checked by eye at 390px. That happens at K1 against the live session.
   - Next: 4.3 (approval cards for GitHub actions).
+- 2026-12-07: 4.3 (approval cards for GitHub actions) in review.
+  - agent-host `classifyApproval` (policy.ts) recognises, in each simple command of a line:
+    - `git push` to anything but `agent/*`
+    - `gh pr|issue edit --add-label/--remove-label`, `gh pr|issue create --label`
+    - `gh pr|issue close`
+    - `gh workflow run`
+    - `gh api` writes to `…/issues/N/labels`, `…/dispatches`, or `issues|pulls/N` with
+      `labels` or `state=closed`
+  - The PreToolUse hook completes each one from git in the command's directory (`cd` and
+    `git -C` are followed). The repo comes from the remote URL, and a bare `git push` goes to the
+    `@{push}` branch, else the current one. The hook then returns `ask`, so the card appears in
+    every mode. Each card's `approvals` travel on the `permission_request` frame, and such a
+    card never offers "don't ask again".
+  - Migration `0008_approvals.sql`: an `approvals` table, kind `github_action` only for now
+    (4.4 adds `user_action`).
+    - The relay writes the pending rows from agent-host's frame, never from the browser.
+    - `Decide` settles them before telling the host, each audited as kind `approval`: approved
+      grants expire after 10 minutes, and a deny rejects them.
+    - An approval with no repo is shown but grants nothing.
+  - ghproxy:
+    - Every `Approve` decision now names its asks: push (the full ref), label or close (the
+      issue/PR number, from REST paths or the GraphQL node's new `number`), or workflow (any).
+    - `UseGrants` takes one grant per ask, all or none, `FOR UPDATE SKIP LOCKED`. An exact
+      target is preferred over an any-target grant.
+    - A request let through is audited `allow` with `approved_by` and an "approved: " reason. A
+      denial in the same request still refuses it whatever is granted.
+    - The refusal text now tells the agent which command forms get a card.
+  - Known looseness, left as is:
+    - A workflow grant covers any one dispatch in its repo.
+    - `gh pr close` asks even for the agent's own PR (the hook can't see authors), and the
+      unused grant expires.
+    - A push to another thread's `agent/*` branch gets no card and is refused.
+  - Next: 4.4 (handoff cards).

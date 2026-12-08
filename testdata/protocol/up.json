@@ -40,6 +40,14 @@
         "behavior": "allow",
         "destination": "localSettings"
       }
+    ],
+    "approvals": [
+      {
+        "action": "push",
+        "repo": "octo/app",
+        "target": "refs/heads/renovate/x",
+        "summary": "push to renovate/x in octo/app"
+      }
     ]
   },
   {

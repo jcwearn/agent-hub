@@ -36,6 +36,8 @@ export type Item =
       reason?: string
       /** The SDK's suggested rules for "don't ask again". */
       suggestions?: unknown[]
+      /** What approving lets through on GitHub, once each. */
+      approvals?: string[]
       decision?: Decision
       expired?: boolean
     }
@@ -212,6 +214,7 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
           title: str(p.title),
           reason: str(p.reason),
           suggestions: Array.isArray(p.suggestions) ? p.suggestions : undefined,
+          approvals: approvalSummaries(p.approvals),
         },
       ])
       break
@@ -377,4 +380,13 @@ function resultText(content: unknown): string {
     })
     .filter(Boolean)
     .join('\n')
+}
+
+function approvalSummaries(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const out = v.flatMap((a) => {
+    const s = a && typeof a === 'object' ? str((a as Record<string, unknown>).summary) : undefined
+    return s ? [s] : []
+  })
+  return out.length ? out : undefined
 }

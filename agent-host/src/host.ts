@@ -1,6 +1,8 @@
 // One Claude Agent SDK session in streaming-input mode, driven by frames from
 // the controller. The SDK's `query` is passed in, so tests run against a fake.
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { resolve as resolvePath } from 'node:path'
 import type {
   HookCallback,
   Options,
@@ -12,8 +14,8 @@ import type {
   SDKUserMessage,
   query,
 } from '@anthropic-ai/claude-agent-sdk'
-import { checkCommand, managedSettings } from './policy.ts'
-import type { DownFrame, PermissionDecisionFrame, StateFrame } from './protocol.ts'
+import { type ApprovalAsk, checkCommand, classifyApproval, managedSettings } from './policy.ts'
+import type { Approval, DownFrame, PermissionDecisionFrame, StateFrame } from './protocol.ts'
 import type { Outgoing } from './relay.ts'
 
 export interface HostOptions {
@@ -26,7 +28,87 @@ export interface HostOptions {
   send: (frame: Outgoing) => void
   /** Called with the session id from each init, to persist it for resume. */
   saveSessionId: (id: string) => void
+  /** Runs a read-only git command in dir and returns its trimmed output
+   * ('' if it fails). Defaults to the git binary; tests pass a fake. */
+  git?: Git
   log?: (msg: string) => void
+}
+
+export type Git = (args: string[], dir: string) => Promise<string>
+
+const runGit: Git = (args, dir) =>
+  new Promise((done) =>
+    execFile('git', args, { cwd: dir, timeout: 5000 }, (err, out) =>
+      done(err ? '' : String(out).trim()),
+    ),
+  )
+
+/** owner/name from a GitHub remote URL (https, http, ssh or scp form). */
+export function repoFromURL(url: string): string {
+  const m = /github\.com[/:]([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(url)
+  return m ? `${m[1]}/${m[2]}` : ''
+}
+
+/** Completes what the command line left out of each ask from git, in the
+ * directory the command runs in: the repo from the remote, and the branch a
+ * bare `git push` goes to. A push to an agent/* branch needs no approval and
+ * is dropped. */
+export async function resolveApprovals(
+  asks: ApprovalAsk[],
+  cwd: string,
+  git: Git,
+): Promise<Approval[]> {
+  const out: Approval[] = []
+  for (const a of asks) {
+    const dir = a.dir ? resolvePath(cwd, a.dir) : cwd
+    if (a.action !== 'push') {
+      const repo = a.repo ?? repoFromURL(await git(['remote', 'get-url', 'origin'], dir))
+      out.push(approval(a.action, repo, a.target))
+      continue
+    }
+    let branch = a.target
+    let remote = a.remote ?? ''
+    if (branch === '' || branch === 'HEAD') {
+      // Where a bare push goes: the push destination git would use, or the
+      // current branch (push.default simple).
+      const dest = branch === '' ? await git(['rev-parse', '--abbrev-ref', '@{push}'], dir) : ''
+      const slash = dest.indexOf('/')
+      if (slash > 0) {
+        remote ||= dest.slice(0, slash)
+        branch = dest.slice(slash + 1)
+      } else {
+        branch = await git(['branch', '--show-current'], dir)
+      }
+    }
+    if (branch.startsWith('agent/')) continue
+    const repo =
+      repoFromURL(remote) || repoFromURL(await git(['remote', 'get-url', remote || 'origin'], dir))
+    out.push(approval('push', repo, branch))
+  }
+  return out
+}
+
+function approval(action: ApprovalAsk['action'], repo: string, target: string): Approval {
+  const where = repo ? ` in ${repo}` : ''
+  let summary: string
+  switch (action) {
+    case 'push':
+      summary = target ? `push to ${target}${where}` : `push to a branch${where}`
+      target = target ? `refs/heads/${target}` : ''
+      break
+    case 'label':
+      summary = target ? `change labels on #${target}${where}` : `set labels${where}`
+      break
+    case 'close':
+      summary = target ? `close #${target}${where}` : `close an issue or PR${where}`
+      break
+    case 'workflow':
+      summary = target ? `run the ${target} workflow${where}` : `run a workflow${where}`
+      target = ''
+      break
+  }
+  if (!repo) summary += ' (agent-hub could not tell which repo, so GitHub may refuse it)'
+  return { action, repo: repo.toLowerCase(), target, summary }
 }
 
 interface Queued {
@@ -57,6 +139,9 @@ export class Host {
   #seen = new Set<number>()
   #wake: (() => void) | null = null
   #approvals = new Map<string, (d: Decision) => void>()
+  /** GitHub actions the PreToolUse hook found in a tool call, for its card. */
+  #asks = new Map<string, Approval[]>()
+  #git: Git
   #turn: StateFrame['turn'] = 'idle'
   #tasks: string[] = []
   #mode: string
@@ -67,6 +152,7 @@ export class Host {
     this.#opts = opts
     this.#log = opts.log ?? ((msg) => console.error(`host: ${msg}`))
     this.#mode = opts.options.permissionMode ?? 'default'
+    this.#git = opts.git ?? runGit
   }
 
   /** Runs the session until the SDK's stream ends, which only a failure causes. */
@@ -202,13 +288,28 @@ export class Host {
   }
 
   /** Refuses Bash commands agent-hub never allows, telling the model why and
-   * the controller what, for the audit log and the transcript. */
-  #checkBash: HookCallback = async (input) => {
+   * the controller what, for the audit log and the transcript. Commands that
+   * need the user's approval on GitHub are asked about first, in every mode:
+   * approving the card grants them at the github-proxy. */
+  #checkBash: HookCallback = async (input, toolUseID) => {
     if (input.hook_event_name !== 'PreToolUse') return {}
     const toolInput = (input.tool_input ?? {}) as Record<string, unknown>
     const command = typeof toolInput.command === 'string' ? toolInput.command : ''
     const v = checkCommand(command)
-    if (!v) return {}
+    if (!v) {
+      const asks = classifyApproval(command)
+      if (!asks.length) return {}
+      const approvals = await resolveApprovals(asks, input.cwd, this.#git)
+      if (!approvals.length) return {}
+      if (toolUseID) this.#asks.set(toolUseID, approvals)
+      return {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'ask',
+          permissionDecisionReason: `Needs your approval on GitHub: ${approvals.map((a) => a.summary).join('; ')}`,
+        },
+      }
+    }
     this.#opts.send({
       type: 'policy_denied',
       toolName: input.tool_name,
@@ -233,10 +334,14 @@ export class Host {
       title?: string
       decisionReason?: string
       suggestions?: PermissionUpdate[]
+      toolUseID?: string
     },
   ): Promise<PermissionResult> {
     const id = randomUUID()
-    const suggestions = opts.suggestions?.length ? opts.suggestions : undefined
+    const approvals = opts.toolUseID ? this.#asks.get(opts.toolUseID) : undefined
+    if (opts.toolUseID) this.#asks.delete(opts.toolUseID)
+    // An approval covers one command: never a rule for the next one.
+    const suggestions = opts.suggestions?.length && !approvals ? opts.suggestions : undefined
     const decision = await new Promise<Decision>((resolve) => {
       this.#approvals.set(id, resolve)
       opts.signal.addEventListener(
@@ -252,6 +357,7 @@ export class Host {
         title: opts.title,
         reason: opts.decisionReason,
         suggestions,
+        approvals,
       })
     })
     this.#approvals.delete(id)

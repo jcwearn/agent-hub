@@ -276,6 +276,19 @@ function has(pos: string[], ...words: string[]): boolean {
 }
 
 const ghValueOptions = new Set([
+  '-l',
+  '--label',
+  '--add-label',
+  '--remove-label',
+  '-a',
+  '--assignee',
+  '-m',
+  '--milestone',
+  '-c',
+  '--comment',
+  '-r',
+  '--ref',
+  '--reason',
   '-R',
   '--repo',
   '-X',
@@ -461,4 +474,164 @@ function checkHelm(args: string[]): Violation | null {
         'can hold secrets. Read the chart values in git instead.',
     }
   return null
+}
+
+// ---- actions that need the user's approval ----
+
+/** A GitHub action the capability table puts in "needs approval", as far as
+ * the command line tells. The host fills in the rest from git (which repo,
+ * which branch) before asking. */
+export interface ApprovalAsk {
+  action: 'push' | 'label' | 'close' | 'workflow'
+  /** owner/name, when the command names it (gh -R, a URL, a gh api path). */
+  repo?: string
+  /** The git remote (or URL) a push goes to; empty for the default. */
+  remote?: string
+  /** The directory the command runs in, from `cd` or `git -C`, if not the
+   * session's. */
+  dir?: string
+  /** push: the destination branch, or '' for the current branch's upstream,
+   * or 'HEAD'. label and close: the issue or PR number, or '' if the command
+   * names none. workflow: the workflow, for the card only. */
+  target: string
+}
+
+/** The GitHub actions in a command line that need the user's approval. It
+ * errs towards asking: a command it misreads costs a card, while one it
+ * misses is refused by the github-proxy. */
+export function classifyApproval(line: string): ApprovalAsk[] {
+  const out: ApprovalAsk[] = []
+  let dir: string | undefined
+  for (const words of simpleCommands(line, 0)) {
+    const cmd = basename(words[0] ?? '')
+    const args = words.slice(1)
+    if (cmd === 'cd') {
+      const to = args.find((a) => !a.startsWith('-'))
+      dir = to === undefined ? undefined : dir && !to.startsWith('/') ? `${dir}/${to}` : to
+    } else if (cmd === 'git') {
+      out.push(...gitApprovals(args, dir))
+    } else if (cmd === 'gh') {
+      out.push(...ghApprovals(args, dir))
+    }
+  }
+  return out
+}
+
+function gitApprovals(args: string[], dir: string | undefined): ApprovalAsk[] {
+  let i = 0
+  let where = dir
+  while (i < args.length && args[i]!.startsWith('-')) {
+    if (args[i] === '-C' && args[i + 1] !== undefined) {
+      const c = args[i + 1]!
+      where = where && !c.startsWith('/') ? `${where}/${c}` : c
+    }
+    i += gitValueOptions.has(args[i]!) ? 2 : 1
+  }
+  if (args[i] !== 'push') return []
+  const positional: string[] = []
+  const rest = args.slice(i + 1)
+  for (let j = 0; j < rest.length; j++) {
+    const a = rest[j]!
+    if (a === '--') {
+      positional.push(...rest.slice(j + 1))
+      break
+    }
+    if (pushValueOptions.has(a)) j++
+    else if (/^-[a-z]*o$/.test(a)) j++
+    else if (!a.startsWith('-')) positional.push(a)
+  }
+  const [remote = '', ...refspecs] = positional
+  const at = (target: string): ApprovalAsk => ({
+    action: 'push',
+    remote,
+    target,
+    ...(where ? { dir: where } : {}),
+  })
+  if (!refspecs.length) return [at('')]
+  return refspecs
+    .map((r) => branchName(destination(r)))
+    .filter((b) => b !== '' && !isAgentBranch(b))
+    .map(at)
+}
+
+/** A push destination as a branch name ("HEAD" kept for the host). */
+function branchName(dest: string): string {
+  return dest.replace(/^refs\/heads\//, '')
+}
+
+/** owner/name and number from a github.com issue or PR URL. */
+function fromURL(s: string): { repo: string; n: string } | null {
+  const m = /^https?:\/\/github\.com\/([^/]+\/[^/]+)\/(?:pull|issues)\/(\d+)/.exec(s)
+  return m ? { repo: m[1]!, n: m[2]! } : null
+}
+
+function optionValue(args: string[], ...names: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    for (const n of names) {
+      if (a === n) return args[i + 1]
+      if (a.startsWith(`${n}=`)) return a.slice(n.length + 1)
+    }
+  }
+  return undefined
+}
+
+function hasOption(args: string[], ...names: string[]): boolean {
+  return args.some((a) => names.some((n) => a === n || a.startsWith(`${n}=`)))
+}
+
+function ghApprovals(args: string[], dir: string | undefined): ApprovalAsk[] {
+  const pos = positionals(args, ghValueOptions)
+  const flagRepo = optionValue(args, '-R', '--repo')
+  const ask = (action: ApprovalAsk['action'], target: string, repo = flagRepo): ApprovalAsk => ({
+    action,
+    target,
+    ...(repo ? { repo } : {}),
+    ...(dir ? { dir } : {}),
+  })
+  const [group, verb, subject = ''] = pos
+  if ((group === 'pr' || group === 'issue') && (verb === 'edit' || verb === 'close')) {
+    const url = fromURL(subject)
+    const n = url?.n ?? (/^#?\d+$/.test(subject) ? subject.replace('#', '') : '')
+    const repo = url?.repo ?? flagRepo
+    if (verb === 'close') return [ask('close', n, repo)]
+    if (hasOption(args, '--add-label', '--remove-label')) return [ask('label', n, repo)]
+    return []
+  }
+  if (
+    (group === 'pr' || group === 'issue') &&
+    verb === 'create' &&
+    hasOption(args, '-l', '--label')
+  )
+    return [ask('label', '')]
+  if (group === 'workflow' && verb === 'run') return [ask('workflow', subject)]
+  if (group === 'api') return ghAPIApprovals(args, pos[1] ?? '', ask)
+  return []
+}
+
+function ghAPIApprovals(
+  args: string[],
+  path: string,
+  ask: (action: ApprovalAsk['action'], target: string, repo?: string) => ApprovalAsk,
+): ApprovalAsk[] {
+  const method = (
+    optionValue(args, '-X', '--method') ??
+    args.find((a) => /^-X[A-Za-z]+$/.test(a))?.slice(2) ??
+    (hasOption(args, '-f', '-F', '--field', '--raw-field', '--input') ? 'POST' : 'GET')
+  ).toUpperCase()
+  if (method === 'GET' || method === 'HEAD') return []
+  const m = /^\/?repos\/([^/]+\/[^/]+)\/(.*)$/.exec(path.split('?')[0]!)
+  if (!m) return []
+  const [, repo, rest] = m as unknown as [string, string, string]
+  let r: RegExpExecArray | null
+  if ((r = /^issues\/(\d+)\/labels(\/|$)/.exec(rest))) return [ask('label', r[1]!, repo)]
+  if (/^actions\/workflows\/[^/]+\/dispatches$/.test(rest)) return [ask('workflow', '', repo)]
+  if ((r = /^(?:issues|pulls)\/(\d+)$/.exec(rest))) {
+    const fields = args.filter(
+      (_, i) => i > 0 && ['-f', '-F', '--field', '--raw-field'].includes(args[i - 1]!),
+    )
+    if (fields.some((f) => /^labels(\[\])?=/.test(f))) return [ask('label', r[1]!, repo)]
+    if (fields.some((f) => f === 'state=closed')) return [ask('close', r[1]!, repo)]
+  }
+  return []
 }

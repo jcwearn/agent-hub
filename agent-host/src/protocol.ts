@@ -55,6 +55,17 @@ export interface DeliveredFrame {
 }
 
 /** canUseTool is waiting for the user's decision. */
+/** A GitHub action a permission card asks the user to approve. Approving
+ * the card grants it once at the github-proxy. repo is '' when agent-host
+ * could not tell which; target is a ref, an issue or PR number, or '' for
+ * any. */
+export interface Approval {
+  action: 'push' | 'label' | 'close' | 'workflow'
+  repo: string
+  target: string
+  summary: string
+}
+
 export interface PermissionRequestFrame {
   type: 'permission_request'
   seq: number
@@ -65,6 +76,8 @@ export interface PermissionRequestFrame {
   reason?: string
   /** The SDK's suggested rules for "don't ask again" (PermissionUpdate[]). */
   suggestions?: unknown[]
+  /** GitHub actions approving this card grants (Bash commands only). */
+  approvals?: Approval[]
 }
 
 /** agent-host's policy refused a tool call before it ran. */

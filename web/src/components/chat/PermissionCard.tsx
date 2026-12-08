@@ -19,7 +19,20 @@ export function PermissionCard({ threadId, item }: { threadId: number; item: Per
         <ShieldQuestion className="size-4 shrink-0" aria-hidden />
         {item.title ?? `Allow ${item.toolName}?`}
       </div>
-      {item.reason && <p className="mt-1 text-xs text-muted-foreground">{item.reason}</p>}
+      {item.approvals ? (
+        <div className="mt-2">
+          <p className="text-xs text-muted-foreground">
+            Allowing this lets it through on GitHub, once:
+          </p>
+          <ul aria-label="GitHub actions" className="mt-1 list-disc pl-5">
+            {item.approvals.map((a) => (
+              <li key={a}>{a}</li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        item.reason && <p className="mt-1 text-xs text-muted-foreground">{item.reason}</p>
+      )}
       <pre className="mt-2 max-h-60 overflow-auto rounded bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-words">
         {typeof item.input.command === 'string'
           ? item.input.command

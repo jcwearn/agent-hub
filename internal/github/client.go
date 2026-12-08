@@ -56,13 +56,15 @@ func (c *Client) IssueAuthor(ctx context.Context, repo string, n int) (string, e
 type NodeInfo struct {
 	Repo   string
 	Author string
+	// Number is an issue's or PR's number, 0 for other nodes.
+	Number int
 }
 
 const nodeQuery = `query($id: ID!) { node(id: $id) { __typename
   ... on Repository { nameWithOwner }
   ... on RepositoryNode { repository { nameWithOwner } }
-  ... on Issue { author { __typename login } }
-  ... on PullRequest { author { __typename login } } } }`
+  ... on Issue { number author { __typename login } }
+  ... on PullRequest { number author { __typename login } } } }`
 
 // Node resolves a GraphQL node id. An author that is a GitHub App's bot gets
 // the REST spelling, "name[bot]", so one comparison works for both APIs.
@@ -83,6 +85,7 @@ func (c *Client) Node(ctx context.Context, id string) (NodeInfo, error) {
 				Repository    *struct {
 					NameWithOwner string `json:"nameWithOwner"`
 				} `json:"repository"`
+				Number int `json:"number"`
 				Author *struct {
 					Typename string `json:"__typename"`
 					Login    string `json:"login"`
@@ -104,7 +107,7 @@ func (c *Client) Node(ctx context.Context, id string) (NodeInfo, error) {
 	if n == nil {
 		return NodeInfo{}, errors.New("no such node")
 	}
-	var info NodeInfo
+	info := NodeInfo{Number: n.Number}
 	switch {
 	case n.Typename == "Repository":
 		info.Repo = n.NameWithOwner

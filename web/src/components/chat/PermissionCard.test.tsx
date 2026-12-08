@@ -30,6 +30,30 @@ describe('PermissionCard', () => {
     expect((screen.getByRole('button', { name: 'Allow' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('names the GitHub actions approving lets through, and offers no "don\'t ask again"', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(
+      <PermissionCard
+        threadId={7}
+        item={{
+          ...request,
+          input: { command: 'git push' },
+          reason: 'Needs your approval on GitHub',
+          approvals: ['push to renovate/x in octo/k3s-cluster'],
+        }}
+      />,
+    )
+    const actions = screen.getByRole('list', { name: 'GitHub actions' })
+    expect(actions.textContent).toBe('push to renovate/x in octo/k3s-cluster')
+    expect(screen.queryByRole('button', { name: /don.t ask again/ })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/threads/7/permissions/req-1',
+      expect.objectContaining({ body: '{"allow":true}' }),
+    )
+  })
+
   it('shows a failure and lets the user try again', async () => {
     vi.stubGlobal(
       'fetch',

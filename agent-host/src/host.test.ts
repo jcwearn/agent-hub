@@ -7,7 +7,7 @@ import type {
   SDKUserMessage,
   query,
 } from '@anthropic-ai/claude-agent-sdk'
-import { Host } from './host.ts'
+import { type Git, Host, repoFromURL, resolveApprovals } from './host.ts'
 import type { Outgoing } from './relay.ts'
 
 /** A stand-in for the SDK: the test pushes messages out and pulls prompts in. */
@@ -55,7 +55,7 @@ class FakeQuery {
   }
 }
 
-function harness(resume?: string) {
+function harness(resume?: string, git?: Git) {
   const fake = new FakeQuery()
   const sent: Outgoing[] = []
   const saved: string[] = []
@@ -65,6 +65,7 @@ function harness(resume?: string) {
     resume,
     send: (f) => sent.push(f),
     saveSessionId: (id) => saved.push(id),
+    git,
     log: () => {},
   })
   const done = host.run()
@@ -394,4 +395,127 @@ test('the mode is reported from init, status messages and set_mode, once per cha
   fake.end()
   await done
   assert.deepEqual(modes(), ['plan', 'default', 'acceptEdits'])
+})
+
+/** A git for two clones: /workspace/app on renovate/x pushing to
+ * origin/renovate/x, and /workspace/infra on main with no upstream. */
+const fakeGit: Git = async (args, dir) => {
+  const key = `${dir}: ${args.join(' ')}`
+  const answers: Record<string, string> = {
+    '/workspace/app: remote get-url origin': 'https://github.com/Octo/App.git',
+    '/workspace/app: rev-parse --abbrev-ref @{push}': 'origin/renovate/x',
+    '/workspace/app: branch --show-current': 'renovate/x',
+    '/workspace/infra: remote get-url origin': 'git@github.com:octo/infra',
+    '/workspace/infra: branch --show-current': 'main',
+    '/workspace/agent: rev-parse --abbrev-ref @{push}': 'origin/agent/fix',
+  }
+  return answers[key] ?? ''
+}
+
+test('owner/name from GitHub remote URLs', () => {
+  assert.equal(repoFromURL('https://github.com/octo/app.git'), 'octo/app')
+  assert.equal(repoFromURL('http://github.com/octo/app'), 'octo/app')
+  assert.equal(repoFromURL('git@github.com:octo/my.repo.git'), 'octo/my.repo')
+  assert.equal(repoFromURL('https://gitlab.com/octo/app.git'), '')
+  assert.equal(repoFromURL('origin'), '')
+})
+
+test('approvals are completed from git in the directory the command runs in', async () => {
+  const got = await resolveApprovals(
+    [
+      { action: 'push', remote: '', target: '' },
+      { action: 'push', remote: 'origin', target: 'HEAD', dir: '../infra' },
+      { action: 'push', remote: '', target: '', dir: '/workspace/agent' },
+      { action: 'close', target: '3' },
+      { action: 'label', target: '', repo: 'Octo/Other' },
+      { action: 'workflow', target: 'deploy.yml', dir: '/nowhere' },
+    ],
+    '/workspace/app',
+    fakeGit,
+  )
+  assert.deepEqual(got, [
+    {
+      action: 'push',
+      repo: 'octo/app',
+      target: 'refs/heads/renovate/x',
+      summary: 'push to renovate/x in Octo/App',
+    },
+    {
+      action: 'push',
+      repo: 'octo/infra',
+      target: 'refs/heads/main',
+      summary: 'push to main in octo/infra',
+    },
+    { action: 'close', repo: 'octo/app', target: '3', summary: 'close #3 in Octo/App' },
+    { action: 'label', repo: 'octo/other', target: '', summary: 'set labels in Octo/Other' },
+    {
+      action: 'workflow',
+      repo: '',
+      target: '',
+      summary:
+        'run the deploy.yml workflow (agent-hub could not tell which repo, so GitHub may refuse it)',
+    },
+  ])
+})
+
+test('a GitHub action that needs approval is asked about first, and its card names it', async () => {
+  const { fake, host, sent } = harness(undefined, fakeGit)
+  const hook = fake.options.hooks!.PreToolUse![0]!.hooks[0]!
+  const call = (command: string, id: string) =>
+    hook(
+      {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Bash',
+        tool_input: { command },
+        tool_use_id: id,
+        cwd: '/workspace/app',
+      } as never,
+      id,
+      { signal: new AbortController().signal },
+    ) as Promise<{
+      hookSpecificOutput?: { permissionDecision: string; permissionDecisionReason: string }
+    }>
+
+  // A push to the agent's own branch is the proxy's call: no card.
+  assert.deepEqual(await call('git push origin agent/fix', 't0'), {})
+
+  const out = await call('git push', 't1')
+  assert.equal(out.hookSpecificOutput?.permissionDecision, 'ask')
+  assert.match(out.hookSpecificOutput!.permissionDecisionReason, /push to renovate\/x in Octo\/App/)
+  assert.equal(sent.length, 0)
+
+  const signal = new AbortController().signal
+  const suggestions = [
+    { type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' },
+  ]
+  const pending = fake.canUseTool('Bash', { command: 'git push' }, {
+    signal,
+    toolUseID: 't1',
+    suggestions,
+  } as never)
+  const req = sent.find((f) => f.type === 'permission_request') as {
+    id: string
+    approvals?: unknown[]
+    suggestions?: unknown[]
+  }
+  assert.deepEqual(req.approvals, [
+    {
+      action: 'push',
+      repo: 'octo/app',
+      target: 'refs/heads/renovate/x',
+      summary: 'push to renovate/x in Octo/App',
+    },
+  ])
+  // One approval covers one command: no "don't ask again".
+  assert.equal(req.suggestions, undefined)
+  await host.handle({ type: 'permission_decision', id: req.id, allow: true, remember: true })
+  assert.deepEqual(await pending, { behavior: 'allow', updatedInput: { command: 'git push' } })
+
+  // The approvals belong to that tool call only.
+  fake.canUseTool('Bash', { command: 'git push' }, { signal, toolUseID: 't1' } as never)
+  const again = sent.filter((f) => f.type === 'permission_request').at(-1) as {
+    approvals?: unknown[]
+  }
+  assert.equal(again.approvals, undefined)
+  fake.end()
 })

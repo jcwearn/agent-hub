@@ -1,6 +1,6 @@
 # Progress: agent-hub
 
-## Current Status: In Progress (Phases 0–4 complete; Phase 5 UI/UX in progress)
+## Current Status: In Progress (Phases 0–5 complete; next Phase 6 secret handoff)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
@@ -9,7 +9,7 @@
 | 2. Session runtime and chat | Complete | 2026-12-07 | 2.0–2.6 merged (#8–#13, #15; v0.7.0); k3s-cluster K1 (#1312) and K2 (#1313) deployed; every live acceptance check passed |
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
 | 4. Claude Code parity | Complete | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance and phone re-check passed 2026-12-08; 0.25.0 deployed (k3s-cluster #1325) |
-| 5. UI/UX | In Progress | 2026-12-08 | Planned as 5.0–5.6 (agent-hub) and K1 (k3s-cluster) |
+| 5. UI/UX | Complete | 2026-12-08 | 5.0–5.6 (#42–#48, 0.31.0) and the polish pass 5.7–5.10 (#49–#53, 0.35.0), deployed via k3s-cluster #1326 and #1327 |
 | 6. Secret handoff | Not Started | — | A breakdown was drafted as 5.0–5.4 in an agent-hub thread (left unapproved); renumber it to 6.x when it resumes |
 | 7. Audit and notifications | Not Started | — | — |
 | 8. Multi-agent orchestration | Not Started | — | — |
@@ -1124,3 +1124,13 @@
     of being answered with the proxy's sign-in page. No service worker: neither Chrome nor
     iOS needs one to install.
   - Next: K1 (deploy 5.x), then the live acceptance on the phone, including installing it.
+- 2026-12-08: **Phase 5 is complete.**
+  - The polish pass merged as #50 (tokens and type), #51 (shadcn menu and tooltip, themed
+    radios), #52 (quieter steps, lighter tables, outlined send) and #53 (tap-to-rename,
+    sidebar grouped by day). Released as 0.35.0 and deployed (k3s-cluster #1327).
+  - Lighthouse (mobile, live pod via the port-forward): accessibility 100 and best
+    practices 100, both before (0.31.0) and after (0.35.0). It only sees the first load,
+    so cards and running turns were judged from the preview screenshots.
+  - Dropped from the punch list: "Rename" in the ⋯ menu, since tapping the title does the
+    same. Kept native selects for model and mode, so phones show their own picker.
+  - Next: Phase 6, secret handoff. Renumber thread 20's plan to 6.x.

@@ -3,11 +3,26 @@
 # read-only root filesystem: HOME and the workspace are on the thread's PVC,
 # and /tmp is an emptyDir.
 #
-# Base images are pinned by digest; Renovate bumps them, and the npm
-# dependencies, but not gh or kubectl, whose checksums it cannot update: bump
+# Images are pinned by digest; Renovate bumps them, and the npm dependencies,
+# but not gh, kubectl or kustomize, whose checksums it cannot update: bump
 # GH_VERSION with both checksums from the release's gh_<version>_checksums.txt,
-# and KUBECTL_VERSION (the cluster's minor) with both from
-# https://dl.k8s.io/release/v<version>/bin/linux/<arch>/kubectl.sha256.
+# KUBECTL_VERSION (the cluster's minor) with both from
+# https://dl.k8s.io/release/v<version>/bin/linux/<arch>/kubectl.sha256, and
+# KUSTOMIZE_VERSION with both from the kustomize/v<version> release's
+# checksums.txt (its official image is amd64 only, so it is not copied from
+# one).
+#
+# The other tools are copied from their official images, binaries only. Their
+# versions follow what the repos the agent works on use: Go from go.mod, flux
+# from the cluster's FluxInstance, tofu from cloudflare-infra's CI, and yq,
+# kubeconform and kube-linter from k3s-cluster's CI.
+
+FROM golang:1.27.0-trixie@sha256:df98008ecd2b0ecc9f0a94d1b07e3564a9c92b555369b33d9b5f60d0765b2db7 AS go
+FROM ghcr.io/fluxcd/flux-cli:v2.10.1@sha256:0253c5c82a8d98858f33dfe722afdfde83aa17dce05571f5846c26ea40d71b50 AS flux
+FROM mikefarah/yq:4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2 AS yq
+FROM ghcr.io/opentofu/opentofu:1.13.11-minimal@sha256:e7cb7de7e0da44750e7023987ce7a9792c32965a538d21427dce33015fdb607e AS tofu
+FROM ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e AS kubeconform
+FROM stackrox/kube-linter:v0.8.3@sha256:f2bfce7879206d32f69ab6572c376f916643f54ca291ac38cf7d01ef591ff3f9 AS kube-linter
 
 FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS tools
 
@@ -35,15 +50,32 @@ RUN set -eu; \
     echo "${sum}  /tmp/kubectl" | sha256sum -c -; \
     install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
 
+ARG KUSTOMIZE_VERSION=5.8.3
+ARG KUSTOMIZE_SHA256_amd64=cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61
+ARG KUSTOMIZE_SHA256_arm64=9867b76482cfc6d25b546abc1d2b5a32bd137505aba640649b4b378f64f6d68f
+RUN set -eu; \
+    case "$TARGETARCH" in amd64) sum="$KUSTOMIZE_SHA256_amd64" ;; arm64) sum="$KUSTOMIZE_SHA256_arm64" ;; *) echo "no kustomize for $TARGETARCH"; exit 1 ;; esac; \
+    curl -fsSL -o /tmp/kustomize.tgz "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_${TARGETARCH}.tar.gz"; \
+    echo "${sum}  /tmp/kustomize.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/kustomize.tgz -C /tmp kustomize; \
+    install -m 0755 /tmp/kustomize /usr/local/bin/kustomize
+
 FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 
 # tini as PID 1: Node reaps nothing, so a killed tool process would otherwise
 # stay a zombie.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git jq ripgrep tini \
+      python3 python3-pip python3-venv \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=tools /usr/local/bin/gh /usr/local/bin/kubectl /usr/local/bin/
+COPY --from=tools /usr/local/bin/gh /usr/local/bin/kubectl /usr/local/bin/kustomize /usr/local/bin/
+COPY --from=go /usr/local/go /usr/local/go
+COPY --from=flux /usr/local/bin/flux /usr/local/bin/flux
+COPY --from=yq /usr/bin/yq /usr/local/bin/yq
+COPY --from=tofu /usr/local/bin/tofu /usr/local/bin/tofu
+COPY --from=kubeconform /kubeconform /usr/local/bin/kubeconform
+COPY --from=kube-linter /kube-linter /usr/local/bin/kube-linter
 
 WORKDIR /opt/agent-host
 COPY package.json package-lock.json ./
@@ -53,10 +85,19 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY entrypoint.sh ./
 COPY src/ src/
 
+# Everything a tool writes goes under HOME, on the thread's PVC: Go's module
+# and build caches, `go install` and `pip install --user` binaries, tofu's
+# plugins. GOTOOLCHAIN=local keeps go from downloading another toolchain.
+# Debian marks its Python as externally managed; with the root filesystem
+# read-only nothing can touch the system packages anyway, so pip may install
+# to the user site, which is on the PVC.
 ENV HOME=/workspace/.home \
     WORKSPACE=/workspace \
     DISABLE_AUTOUPDATER=1 \
-    NODE_ENV=production
+    NODE_ENV=production \
+    GOTOOLCHAIN=local \
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PATH=/workspace/.home/.local/bin:/workspace/.home/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 USER 1000:1000
 WORKDIR /workspace

@@ -230,8 +230,9 @@ func TestSPA(t *testing.T) {
 			if got := rec.Header().Get("Cache-Control"); got != tt.wantCache {
 				t.Errorf("Cache-Control = %q, want %q", got, tt.wantCache)
 			}
-			if rec.Header().Get("Content-Security-Policy") == "" {
-				t.Error("no Content-Security-Policy")
+			// The composer previews a picked image from a blob: URL.
+			if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self' data: blob:;") {
+				t.Errorf("Content-Security-Policy = %q, want img-src to allow blob:", csp)
 			}
 		})
 	}

@@ -374,7 +374,7 @@ export function Composer({
               <Button
                 variant="ghost"
                 size="icon"
-                className="size-9 rounded-full"
+                className="size-10 rounded-full md:size-9"
                 aria-label="Attach files"
                 title="Attach files"
                 onClick={() => picker.current?.click()}
@@ -399,7 +399,7 @@ export function Composer({
             <Button
               variant="outline"
               size="icon"
-              className="size-9 rounded-full"
+              className="size-10 rounded-full md:size-9"
               aria-label="Interrupt"
               title="Stop the agent"
               onClick={stop}
@@ -410,7 +410,7 @@ export function Composer({
           {(!busy || ready) && (
             <Button
               size="icon"
-              className="size-9 rounded-full"
+              className="size-10 rounded-full md:size-9"
               disabled={!ready}
               aria-label={planOpen ? 'Keep planning' : busy ? 'Queue' : 'Send'}
               title={planOpen ? 'Keep planning' : busy ? 'Queue for the agent' : 'Send'}

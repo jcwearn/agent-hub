@@ -21,13 +21,13 @@ const SheetContent = React.forwardRef<
       ref={ref}
       aria-describedby={undefined}
       className={cn(
-        'fixed inset-y-0 left-0 z-50 flex h-full w-4/5 max-w-xs flex-col border-r bg-background shadow-lg',
+        'fixed inset-y-0 left-0 z-50 flex h-full w-4/5 max-w-xs flex-col border-r bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-lg',
         className,
       )}
       {...props}
     >
       {children}
-      <DialogPrimitive.Close className="absolute right-3 top-3 rounded-sm p-1 opacity-70 hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring">
+      <DialogPrimitive.Close className="absolute top-[calc(env(safe-area-inset-top)+0.75rem)] right-3 rounded-sm p-2 opacity-70 hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring">
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>
       </DialogPrimitive.Close>

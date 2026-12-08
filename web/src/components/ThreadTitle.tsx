@@ -56,7 +56,7 @@ export function ThreadTitle({ title, onRename }: ThreadTitleProps) {
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 shrink-0"
+          className="size-10 shrink-0 md:size-8"
           aria-label="Rename thread"
           onClick={() => setDraft(title)}
         >

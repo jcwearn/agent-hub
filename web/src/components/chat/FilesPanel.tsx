@@ -343,7 +343,10 @@ function Diff({ threadId, dir }: { threadId: number; dir: string }) {
 /** A unified diff, its lines coloured by what they are. */
 export function DiffText({ text }: { text: string }) {
   return (
-    <pre aria-label="Diff" className="overflow-x-auto py-2 font-mono text-xs leading-relaxed">
+    <pre
+      aria-label="Diff"
+      className="overflow-x-auto py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all md:whitespace-pre md:break-normal"
+    >
       {text.split('\n').map((line, i) => (
         <div
           key={i}

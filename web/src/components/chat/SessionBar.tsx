@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Ellipsis, FolderTree, Square } from 'lucide-react'
+import { ChevronDown, Ellipsis, FolderTree, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { Mode } from '@/lib/api'
 import type { RateLimit, SessionState, Task } from '@/lib/transcript'
@@ -69,7 +69,7 @@ export function SessionHeader({
         <Button
           variant="ghost"
           size="icon"
-          className="size-9"
+          className="size-10 md:size-9"
           aria-label="Files"
           title="Files and changes"
           onClick={onFiles}
@@ -133,7 +133,7 @@ function MoreMenu({ children }: { children: React.ReactNode }) {
       <Button
         variant="ghost"
         size="icon"
-        className="size-9"
+        className="size-10 md:size-9"
         aria-label="More"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -180,7 +180,7 @@ export function SessionSettings({
     }
   }
   const quiet =
-    'h-8 cursor-pointer appearance-none rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+    'field-sizing-content h-10 cursor-pointer appearance-none rounded-md bg-transparent pr-6 pl-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:h-8'
 
   return (
     <div className="flex flex-wrap items-center justify-end gap-1">
@@ -189,32 +189,44 @@ export function SessionSettings({
           {error}
         </span>
       )}
-      <select
-        aria-label="Model"
-        className={quiet}
-        value={model}
-        onChange={(e) => void attempt(() => onModel(e.target.value))()}
-      >
-        {MODELS.some((m) => m.value === model) ? null : <option value={model}>{model}</option>}
-        {MODELS.map((m) => (
-          <option key={m.value} value={m.value}>
-            {m.label}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label="Permission mode"
-        className={quiet}
-        value={mode}
-        onChange={(e) => void attempt(() => onMode(e.target.value as Mode))()}
-      >
-        {MODES.some((m) => m.value === mode) ? null : <option value={mode}>{mode}</option>}
-        {MODES.map((m) => (
-          <option key={m.value} value={m.value}>
-            {m.label}
-          </option>
-        ))}
-      </select>
+      <span className="relative">
+        <select
+          aria-label="Model"
+          className={quiet}
+          value={model}
+          onChange={(e) => void attempt(() => onModel(e.target.value))()}
+        >
+          {MODELS.some((m) => m.value === model) ? null : <option value={model}>{model}</option>}
+          {MODELS.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          className="pointer-events-none absolute top-1/2 right-1.5 size-3 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+      </span>
+      <span className="relative">
+        <select
+          aria-label="Permission mode"
+          className={quiet}
+          value={mode}
+          onChange={(e) => void attempt(() => onMode(e.target.value as Mode))()}
+        >
+          {MODES.some((m) => m.value === mode) ? null : <option value={mode}>{mode}</option>}
+          {MODES.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          className="pointer-events-none absolute top-1/2 right-1.5 size-3 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+      </span>
     </div>
   )
 }

@@ -10,7 +10,7 @@
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
 | 4. Claude Code parity | Complete | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance and phone re-check passed 2026-12-08; 0.25.0 deployed (k3s-cluster #1325) |
 | 5. UI/UX | Complete | 2026-12-08 | 5.0–5.6 (#42–#48, 0.31.0) and the polish pass 5.7–5.10 (#49–#53, 0.35.0), deployed via k3s-cluster #1326 and #1327 |
-| 6. Secret handoff | In Progress | 2026-12-08 | Planned as 6.0–6.4 (agent-hub) and K1 (k3s-cluster), from thread 20's draft |
+| 6. Secret handoff | In Progress | 2026-12-09 | 6.0 merged (#55); 6.1 split into 6.1a (GitHub reads) and 6.1b (the check); 6.1a in review |
 | 7. Audit and notifications | Not Started | — | — |
 | 8. Multi-agent orchestration | Not Started | — | — |
 
@@ -1144,3 +1144,21 @@
   (the gate is on the card, not the push), tier 3 (both stores, polled merge signal, and that an
   ExternalSecret pushed without `request_secret` is caught only at PR review), and the data model
   (`secret_requests` replaces approvals kind `secret`). Next: 6.1.
+- 2026-12-09: 6.1 planned in detail, with the adversarial pass and a fresh review subagent
+  (findings and handling in plan.md 6.1), then split into 6.1a and 6.1b at the owner's request.
+  - Owner decisions:
+    - A key is "own" only under `apps/<ns>/` when the branch changes nothing outside that
+      directory, so 6.1a adds a compare-API read.
+    - Files with several ExternalSecrets are accepted.
+    - The requested keys are the keys the branch adds to the file.
+    - 6.2 re-checks on Created, and 6.4 compares the merged file with the checked one.
+  - Survey corrections against all 40 k3s-cluster ExternalSecret files:
+    - `etcd-s3` uses `data[].sourceRef.storeRef`.
+    - Two files hold two ExternalSecrets each.
+    - A kustomization's `namespace:` overrides `metadata.namespace`.
+    - A fixed system-namespace list failed open, so it is dropped.
+  - 6.1a: `github.Client.File` (contents API; only regular files up to 1 MiB; 404 →
+    `ErrNoFile`) and `ChangedFiles` (compare API; merge base and changed files, with renames;
+    300 files is an error), each with fake-GitHub tests. `RefSHA` now shares their path
+    escaping.
+  - Next: 6.1b (`internal/secrets`: `Fetch` and `Check`; `sigs.k8s.io/yaml` direct).

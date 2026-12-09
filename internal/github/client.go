@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -134,17 +135,13 @@ func (c *Client) RefSHA(ctx context.Context, repo, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	segs := strings.Split(name, "/")
-	for i, s := range segs {
-		segs[i] = url.PathEscape(s)
-	}
 	var out struct {
 		Ref    string `json:"ref"`
 		Object struct {
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	err = c.App.do(ctx, tok, http.MethodGet, "/repos/"+repo+"/git/ref/"+strings.Join(segs, "/"), nil, http.StatusOK, &out)
+	err = c.App.do(ctx, tok, http.MethodGet, "/repos/"+repo+"/git/ref/"+escapePath(name), nil, http.StatusOK, &out)
 	var se *StatusError
 	if errors.As(err, &se) && se.Code == http.StatusNotFound {
 		return "", nil
@@ -200,4 +197,107 @@ func (c *Client) BranchPR(ctx context.Context, repo, branch string) (*PR, error)
 		pr.State = "merged"
 	}
 	return pr, nil
+}
+
+// escapePath escapes each segment of a slash-separated path or ref.
+func escapePath(p string) string {
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	return strings.Join(segs, "/")
+}
+
+// ErrNoFile is File's answer for a path that does not exist at ref.
+var ErrNoFile = errors.New("no such file")
+
+// maxFileSize is the largest file File returns. The contents API sends
+// bigger ones without their content.
+const maxFileSize = 1 << 20
+
+// File is the content of path in repo at ref (a commit SHA, so that several
+// reads see one tree). Only a regular file is returned: a directory, a
+// symlink, a submodule or a file too large to inline is an error.
+func (c *Client) File(ctx context.Context, repo, ref, path string) ([]byte, error) {
+	tok, err := c.Token(ctx, []string{repo}, Read)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Type     string `json:"type"`
+		Path     string `json:"path"`
+		Encoding string `json:"encoding"`
+		Size     int    `json:"size"`
+		Content  string `json:"content"`
+	}
+	q := url.Values{"ref": {ref}}
+	err = c.App.do(ctx, tok, http.MethodGet, "/repos/"+repo+"/contents/"+escapePath(path)+"?"+q.Encode(), nil, http.StatusOK, &out)
+	var se *StatusError
+	if errors.As(err, &se) && se.Code == http.StatusNotFound {
+		return nil, ErrNoFile
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	switch {
+	case out.Type != "file":
+		return nil, fmt.Errorf("%s is a %s, not a file", path, out.Type)
+	// A symlink to a file answers with the target's path and content.
+	case out.Path != path:
+		return nil, fmt.Errorf("%s resolves to %s", path, out.Path)
+	case out.Size > maxFileSize || out.Encoding != "base64":
+		return nil, fmt.Errorf("%s is too large (%d bytes)", path, out.Size)
+	}
+	b, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(out.Content, "\n", ""))
+	if err != nil {
+		return nil, fmt.Errorf("decoding %s: %w", path, err)
+	}
+	return b, nil
+}
+
+// Changed is a file a branch changes, as the compare API lists it.
+type Changed struct {
+	Path string
+	// PreviousPath is a renamed file's old path, else "".
+	PreviousPath string
+	// Status is added, removed, modified, renamed, copied, changed or
+	// unchanged.
+	Status string
+}
+
+// maxCompareFiles is how many files the compare API lists at most. A list
+// that long may be cut short, so it is an error rather than an answer.
+const maxCompareFiles = 300
+
+// ChangedFiles is the merge base of base and head and the files head
+// changes since it.
+func (c *Client) ChangedFiles(ctx context.Context, repo, base, head string) (string, []Changed, error) {
+	tok, err := c.Token(ctx, []string{repo}, Read)
+	if err != nil {
+		return "", nil, err
+	}
+	var out struct {
+		MergeBase struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+		Files []struct {
+			Filename         string `json:"filename"`
+			PreviousFilename string `json:"previous_filename"`
+			Status           string `json:"status"`
+		} `json:"files"`
+	}
+	if err := c.App.do(ctx, tok, http.MethodGet, "/repos/"+repo+"/compare/"+escapePath(base)+"..."+escapePath(head), nil, http.StatusOK, &out); err != nil {
+		return "", nil, err
+	}
+	if out.MergeBase.SHA == "" {
+		return "", nil, errors.New("the comparison has no merge base")
+	}
+	if len(out.Files) >= maxCompareFiles {
+		return "", nil, fmt.Errorf("the branch changes %d or more files", maxCompareFiles)
+	}
+	files := make([]Changed, len(out.Files))
+	for i, f := range out.Files {
+		files[i] = Changed{Path: f.Filename, PreviousPath: f.PreviousFilename, Status: f.Status}
+	}
+	return out.MergeBase.SHA, files, nil
 }

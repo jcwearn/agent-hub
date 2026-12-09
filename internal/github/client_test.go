@@ -2,7 +2,10 @@ package github
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -134,5 +137,111 @@ func TestBranchPR(t *testing.T) {
 	}
 	if pr, err := c.BranchPR(t.Context(), "octo/Repo-0", "agent/none"); err != nil || pr != nil {
 		t.Errorf("none = %+v, %v", pr, err)
+	}
+}
+
+func TestFile(t *testing.T) {
+	content := func(typ, path, enc string, size int, body string) string {
+		b, _ := json.Marshal(map[string]any{"type": typ, "path": path, "encoding": enc, "size": size, "content": body})
+		return string(b)
+	}
+	c, h := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ref") != "abc123" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.EscapedPath() {
+		case "/repos/octo/Repo-0/contents/apps/demo/externalsecret.yaml":
+			// The API wraps base64 at 60 columns.
+			_, _ = w.Write([]byte(content("file", "apps/demo/externalsecret.yaml", "base64", 11, "a2luZDog\nRm9vCg==\n")))
+		case "/repos/octo/Repo-0/contents/apps/a%23b/x.yaml":
+			_, _ = w.Write([]byte(content("file", "apps/a#b/x.yaml", "base64", 2, "aGk=")))
+		case "/repos/octo/Repo-0/contents/apps/demo":
+			_, _ = w.Write([]byte(`[{"type":"file","path":"apps/demo/x.yaml"}]`))
+		case "/repos/octo/Repo-0/contents/apps/demo/link.yaml":
+			_, _ = w.Write([]byte(content("file", "apps/other/externalsecret.yaml", "base64", 2, "aGk=")))
+		case "/repos/octo/Repo-0/contents/apps/demo/sub":
+			_, _ = w.Write([]byte(content("submodule", "apps/demo/sub", "", 0, "")))
+		case "/repos/octo/Repo-0/contents/apps/demo/big.yaml":
+			_, _ = w.Write([]byte(content("file", "apps/demo/big.yaml", "none", 2<<20, "")))
+		case "/repos/octo/Repo-0/contents/apps/demo/huge.yaml":
+			_, _ = w.Write([]byte(content("file", "apps/demo/huge.yaml", "base64", maxFileSize+1, "aGk=")))
+		case "/repos/octo/Repo-0/contents/apps/demo/bad.yaml":
+			_, _ = w.Write([]byte(content("file", "apps/demo/bad.yaml", "base64", 2, "!!!")))
+		case "/repos/octo/Repo-0/contents/apps/demo/forbidden.yaml":
+			http.Error(w, "nope", http.StatusForbidden)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	got, err := c.File(t.Context(), "octo/Repo-0", "abc123", "apps/demo/externalsecret.yaml")
+	if err != nil || string(got) != "kind: Foo\n" {
+		t.Errorf("File = %q, %v", got, err)
+	}
+	// Read with a read-only token for that repo alone.
+	body := h.gh.lastRequest()
+	if r := body["repositories"].([]any); len(r) != 1 || r[0] != "repo-0" {
+		t.Errorf("token repos = %v", r)
+	}
+	if p := body["permissions"].(map[string]any); p["contents"] != "read" {
+		t.Errorf("token permissions = %v", p)
+	}
+	if got, err := c.File(t.Context(), "octo/Repo-0", "abc123", "apps/a#b/x.yaml"); err != nil || string(got) != "hi" {
+		t.Errorf("escaped path = %q, %v", got, err)
+	}
+	if _, err := c.File(t.Context(), "octo/Repo-0", "abc123", "apps/demo/gone.yaml"); !errors.Is(err, ErrNoFile) {
+		t.Errorf("missing file = %v; want ErrNoFile", err)
+	}
+	// Another ref is another tree: not found there.
+	if _, err := c.File(t.Context(), "octo/Repo-0", "def456", "apps/demo/externalsecret.yaml"); !errors.Is(err, ErrNoFile) {
+		t.Errorf("other ref = %v; want ErrNoFile", err)
+	}
+	for _, p := range []string{"apps/demo", "apps/demo/link.yaml", "apps/demo/sub", "apps/demo/big.yaml", "apps/demo/huge.yaml", "apps/demo/bad.yaml", "apps/demo/forbidden.yaml"} {
+		if _, err := c.File(t.Context(), "octo/Repo-0", "abc123", p); err == nil || errors.Is(err, ErrNoFile) {
+			t.Errorf("File(%s) = %v; want an error other than ErrNoFile", p, err)
+		}
+	}
+}
+
+func TestChangedFiles(t *testing.T) {
+	many := make([]map[string]string, maxCompareFiles)
+	for i := range many {
+		many[i] = map[string]string{"filename": "f" + strconv.Itoa(i), "status": "added"}
+	}
+	manyJSON, _ := json.Marshal(map[string]any{"merge_base_commit": map[string]string{"sha": "base"}, "files": many})
+	c, h := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/repos/octo/Repo-0/compare/main...abc123":
+			_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"base1"},"files":[
+				{"filename":"apps/demo/externalsecret.yaml","status":"added"},
+				{"filename":"apps/demo/new.yaml","previous_filename":"apps/other/old.yaml","status":"renamed"}]}`))
+		case "/repos/octo/Repo-0/compare/release/v1...abc123":
+			_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"base2"},"files":[]}`))
+		case "/repos/octo/Repo-0/compare/main...many":
+			_, _ = w.Write(manyJSON)
+		case "/repos/octo/Repo-0/compare/main...nobase":
+			_, _ = w.Write([]byte(`{"files":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	base, files, err := c.ChangedFiles(t.Context(), "octo/Repo-0", "main", "abc123")
+	want := []Changed{
+		{Path: "apps/demo/externalsecret.yaml", Status: "added"},
+		{Path: "apps/demo/new.yaml", PreviousPath: "apps/other/old.yaml", Status: "renamed"},
+	}
+	if err != nil || base != "base1" || !slices.Equal(files, want) {
+		t.Errorf("ChangedFiles = %q, %+v, %v", base, files, err)
+	}
+	if r := h.gh.lastRequest()["repositories"].([]any); len(r) != 1 || r[0] != "repo-0" {
+		t.Errorf("token repos = %v", r)
+	}
+	if base, files, err := c.ChangedFiles(t.Context(), "octo/Repo-0", "release/v1", "abc123"); err != nil || base != "base2" || len(files) != 0 {
+		t.Errorf("slashed base = %q, %+v, %v", base, files, err)
+	}
+	for _, head := range []string{"many", "nobase", "gone"} {
+		if _, _, err := c.ChangedFiles(t.Context(), "octo/Repo-0", "main", head); err == nil {
+			t.Errorf("ChangedFiles(%s): no error", head)
+		}
 	}
 }

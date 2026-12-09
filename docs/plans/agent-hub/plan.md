@@ -123,7 +123,7 @@ Every "the agent needs me" moment falls into one of three tiers. Each appears as
    - This is also the universal fallback when a tier-3 request below doesn't fit.
 3. **Secret handoff: values never pass through agent-hub.** Secrets live in Bitwarden Secrets Manager and External Secrets Operator syncs them into the cluster through a read-only machine account. I set every value in the Bitwarden web UI, as with `/add-secret` today. No write-capable Bitwarden token exists in agent-hub, so there is nothing for a compromised controller or sandbox to misuse.
    - The agent writes the ExternalSecret on its branch, following k3s-cluster's `/add-secret` (names `<namespace>.<secret>.<key>`, or an existing `shared.<name>.<key>`), and opens the PR as a draft.
-   - MCP tool `request_secret(repo, branch, externalsecret_path, keys[{bitwarden_name, description, kind: entered|random}])`. The controller reads the ExternalSecret from the branch and refuses the card unless the keys match its `remoteRef`s and the store is `bitwarden` or `bitwarden-cloudflare`. A key outside the ExternalSecret's own namespace prefix, or any key from `bitwarden-cloudflare`, turns the card into an approval first: Created and Declined appear only after I approve.
+   - MCP tool `request_secret(repo, branch, externalsecret_path, keys[{bitwarden_name, description, kind: entered|random}])`. The controller reads the ExternalSecret from the branch and refuses the card unless the keys match the `remoteRef`s the branch adds and the store is `bitwarden` or `bitwarden-cloudflare`. A key is *own* only when the file is `apps/<ns>/…` in namespace `<ns>`, the key has the `<ns>.` prefix, and the branch changes nothing outside `apps/<ns>/`. Any other key (`shared.*`, another prefix, `bitwarden-cloudflare`, anything under `infrastructure/`, or a branch that touches other files) turns the card into an approval first: Created and Declined appear only after I approve.
    - An agent that pushes an ExternalSecret without calling `request_secret` raises no card. That is caught only at my PR review, which is why `/add-secret` tells agents to call it.
    - The card shows the project (`k3s-cluster`), each Bitwarden name with a copy button, what the value is, a link to the vault, and for `random` keys the local command `openssl rand -hex 32 | tr -d '\n' | pbcopy`. It has no input field, and the API rejects any value field. Responses: **Created**, **Declined + reason**.
    - After **Created** the PR can leave draft. The controller polls the PR (about once a minute); on merge it queues a message that starts a turn. ESO syncs a new ExternalSecret on creation, so the agent confirms `SecretSynced` with its read-only `kubectl` and reports it in the thread. A changed value needs a force-sync, which is a write to the cluster, so that is a handoff card with the `kubectl annotate ... force-sync` command.
@@ -870,29 +870,108 @@ Planned in thread 20 (2026-12-08) as Phase 5, and renumbered to 6 when UI/UX bec
 
 **Threat model.** The agent writes the ExternalSecret and calls `request_secret`, so every field the check reads (path, namespace, store, keys, the kustomization beside it) is chosen by a possibly adversarial agent. The check must hold for any value of them; a rule that only covers some paths fails closed (approval) outside them. Secrets live under `infrastructure/` as well as `apps/<namespace>/`.
 
-Steps: 6.0–6.4 in agent-hub, one PR each, then K1 in k3s-cluster after the 6.4 release.
+Steps: 6.0, 6.1a, 6.1b and 6.2–6.4 in agent-hub, one PR each, then K1 in k3s-cluster after the 6.4 release.
 
 #### 6.0 Docs (this section)
 The breakdown, the reworded capability row and tier 3, the data-model line, and progress.md.
 
-#### 6.1 The ExternalSecret check (controller: pure, plus one GitHub read)
-- `github.Client.File(repo, ref, path)` reads a file through the contents API with a read token.
-- New `internal/secrets`, pure:
-  - Parse multi-document YAML (`sigs.k8s.io/yaml`) and require exactly one `external-secrets.io/v1` ExternalSecret.
-  - The store must be the `ClusterSecretStore` `bitwarden` or `bitwarden-cloudflare`, and `dataFrom` is refused.
-  - The requested keys must equal the set of `remoteRef.key`s.
-  - The namespace comes from `metadata.namespace`, else from the `kustomization.yaml` in the same directory; otherwise the check refuses.
-  - Each key is classified `own` (`<ns>.` prefix) or `approval` (`shared.*`, another prefix, or any `bitwarden-cloudflare` key), with the reason.
-- Acceptance: table tests (a match, missing or extra keys, wrong store, `dataFrom`, the namespace from kustomization, each approval reason, multi-document files) and a client test against a fake GitHub.
+#### 6.1 The ExternalSecret check (controller: pure, plus GitHub reads)
+Planned in detail on 2026-12-09, with the adversarial pass and a fresh review subagent. It is split into two PRs.
+
+Survey of k3s-cluster's 40 ExternalSecret files, which the rules are checked against:
+- All use `external-secrets.io/v1` with `ClusterSecretStore` `bitwarden` or `bitwarden-cloudflare`. `infrastructure/k3s-server/etcd-s3-externalsecret.yaml` mixes the two with `data[].sourceRef.storeRef`.
+- All set `metadata.namespace`. Under `apps/<x>/` it equals `<x>`; under `infrastructure/` it often doesn't (`k3s-server` → `kube-system`).
+- Two files hold two ExternalSecrets each (`flux-operator`, `alert-agent`).
+- All keys are `<ns|shared>.<secret>.<key>` in ASCII. None of the files has a tab, CR, non-ASCII byte, `&`, `*`, `!` or `<<`.
+- Kustomizations on those paths use only `apiVersion, kind, resources, namespace, configMapGenerator`, with local resources. A kustomization's `namespace:` overrides `metadata.namespace`.
+- `./apps` has no kustomization.yaml (Flux generates one), and Flux substitutes `${VAR}` from cluster-vars.
+
+##### 6.1a GitHub reads (agent-hub)
+- `github.Client.File(repo, ref, path)` uses the contents API with a read token.
+  - A 404 returns `ErrNoFile`.
+  - Only a regular file is returned: it must have `type: file`, the same path (a symlink resolves to its target, so it is refused), base64 encoding and at most 1 MiB.
+  - Callers pass a commit SHA, so every read sees one tree.
+- `github.Client.ChangedFiles(repo, base, head)` uses the compare API and returns the merge base and the changed files (with a rename's old path). 300 files, where GitHub may cut the list short, is an error.
+- Acceptance: client tests against the fake GitHub.
+
+##### 6.1b The check (agent-hub; new `internal/secrets`, pure)
+- `Fetch` reads at fixed commits:
+  - the changed files since the default branch;
+  - the ExternalSecret;
+  - every kustomization candidate from its directory up to the root;
+  - the changed files in `apps/<ns>/` (up to 20);
+  - the same file at the merge base.
+
+  A 404 means absent; any other error fails closed.
+- `Check` refuses, in a message for the agent, when:
+  - The path isn't clean, relative, `[A-Za-z0-9._/-]`, `.yaml`/`.yml`, at most 8 segments.
+  - The bytes aren't printable ASCII plus newline, contain `&`, `*`, `!` or `<<`, or exceed 64 KiB.
+  - Documents split only on exact `---` lines. Other `---` lines, `...` and `%` directives are refused.
+  - Parsing with `yaml.YAMLToJSONStrict` fails (duplicate keys), or a typed decode fails.
+  - A document is anything but `external-secrets.io/v1` `ExternalSecret`. Several ExternalSecrets in a file are fine if they share a namespace.
+  - `secretStoreRef.kind` isn't explicitly `ClusterSecretStore`, or the name isn't `bitwarden`/`bitwarden-cloudflare`. The same rule applies to `data[].sourceRef.storeRef`. `generatorRef` and `dataFrom` are refused.
+  - A key isn't `^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2}$`, or `metadata.name`/`target.name` isn't a DNS name (so no `${VAR}`).
+  - Namespace:
+    - The kustomizations on the path that set `namespace:` disagree with each other or with `metadata.namespace`.
+    - There is no namespace at all.
+    - Two kustomization filenames sit in one directory.
+  - The requested keys don't equal the keys the branch adds: the head's (namespace, store, key) triples minus those in the file at the merge base. Adding no new key is also refused.
+- Each added key is `own` or `approval`. Every reason that applies is listed:
+  - **Store:** the key is read from `bitwarden-cloudflare`.
+  - **Key name:** the `shared.` prefix (whatever the namespace); a first segment that isn't the namespace.
+  - **Location:** the path isn't `apps/<ns>/<file>` in namespace `<ns>`, so everything in `infrastructure/` needs approval.
+  - **Other changes on the branch:**
+    - a changed file, or a rename's old path, outside `apps/<ns>/`;
+    - a changed kustomization other than the directory's own, or a changed file mentioning `fluxcd.io`, inside it;
+    - more than 20 changed files.
+  - **Kustomization on the path:** a field outside the allowlist, or a non-local resource.
+  - **ExternalSecret fields outside the allowlist:**
+    - `metadata.{name, namespace, labels, annotations}`
+    - `spec.refreshInterval`
+    - `secretStoreRef`
+    - `target.{name, creationPolicy: Owner, template.{type: Opaque, metadata}}`
+    - `data[].{secretKey, remoteRef.key, sourceRef.storeRef}`
+- `sigs.k8s.io/yaml` becomes a direct dependency.
+- Acceptance: table tests (one row per refusal and per approval reason, multi-document files, keys added to an existing file, the namespace from kustomization), a `Fetch` test with a fake getter, and a local sanity run over the 40 k3s-cluster files.
+
+##### Adversarial findings (both passes) and how they are handled
+- **A kustomization elsewhere** includes the file (`resources: [../x]`) and sets `namespace:`; or **a Flux Kustomization in `clusters/`** sets `targetNamespace` or patches. Either way a key that looks own lands in another namespace.
+  - Handling: any change outside `apps/<ns>/` makes every key approval, and so does a changed Flux file inside it.
+- **Kustomizations on the path:** patches, components or replacements could rewrite the ExternalSecret; `resources: [../victim]` with `namespace:` could move another app's secret.
+  - Handling: the field allowlist, local resources only.
+- **Namespace precedence:** a kustomization's `namespace:` beats `metadata.namespace`.
+  - Handling: they must agree, else refuse.
+- **Store:** an omitted `secretStoreRef.kind` defaults to a namespaced `SecretStore`, which the PR could define with the name `bitwarden`; `sourceRef` overrides the store per item.
+  - Handling: `kind` must be explicit; the same rule applies per item.
+- **Hidden documents and parser differences:** a `ClusterExternalSecret` fanning out to namespaces, or a hidden extra document; yaml.v2 and kyaml disagree on anchors, merge keys, tags, duplicate keys and Unicode line breaks.
+  - Handling: strict kinds, the byte rules and our own document split.
+- **Dangerous ExternalSecret fields** a typed decode would silently drop: `creationPolicy: Merge`, service-account-token secret types, `templateFrom`, `remoteRef.property`.
+  - Handling: the field allowlist makes the key approval.
+- **Keys:** `${VAR}` substituted by Flux, or homoglyphs shown on the card.
+  - Handling: ASCII and DNS-name rules.
+- **A namespace named `shared`.**
+  - Handling: the `shared.` rule applies regardless of namespace.
+- **A requested subset** that hides a risky key.
+  - Handling: requested keys must equal the added keys, and every added key is classified.
+- **A fixed system-namespace list** fails open.
+  - Handling: replaced by "own only under `apps/<ns>/`".
+- **The branch changes after the check.**
+  - Handling: reads are pinned to one commit, and 6.2 and 6.4 re-check.
+- **Residual: reusing an existing key in the same namespace.**
+  - Low impact, since that namespace can already mount the existing Secret. Left to PR review.
+- **Residual: RBAC or workloads elsewhere in the PR, and an ExternalSecret pushed without `request_secret`.**
+  - Left to PR review, which remains the real gate.
 
 #### 6.2 `request_secret` end to end (agent-host, controller)
 - agent-host `mcp.ts`: `request_secret(repo, branch, externalsecret_path, keys[{bitwarden_name, description, kind: entered|random}])`, with zod limits. It is synchronous like `checkout_repo`: it POSTs `/session/secrets` on `:8081` and returns either the refusal or "card #N raised; open the PR as a draft; the answer arrives as a message". Added to `allowedTools`.
 - Migration `0012_secret_requests.sql`: `secret_requests(thread_id, request_id, repo, branch, path, namespace, keys jsonb, status needs_approval|pending|created|declined|synced_notified, pr_number, decided_by, ...)`. Metadata only.
-- The controller runs 6.1's check against the branch head, records the row and its event, and audits kind `secret`, refusals included.
+- `request_secret` works only in one repo, `SECRETS_REPO` (default `jcwearn/k3s-cluster`); any other repo is refused.
+- The controller resolves the branch head to a commit and runs 6.1's check against it and the registry's default branch. It records the row (with the commit it checked) and its event, and audits kind `secret`, refusals included.
 - `POST /api/threads/{id}/secrets/{requestId}`:
   - Takes `{response: approve|created|declined, reason?}`, decoded with `DisallowUnknownFields`, so a `value` field (or any other) gets 400.
   - `approve` only from `needs_approval`; `created` and `declined` only from `pending`.
   - Created and Declined queue a message through the handoffs' `deliver` path, with any reason fenced as untrusted. Each decision is audited.
+  - On **Created**, the check runs again at the branch head. If the ExternalSecret or its classification changed, the answer is 409 "the ExternalSecret changed; call request_secret again".
 - The tool's description sends other secret kinds (GitHub Actions secrets, `secrets.enc.env`, SOPS) and changed values (force-sync) to `request_user_action` handoffs.
 - Acceptance: a host test (the tool posts and returns the refusal or the card); chat and store tests (the check's outcomes, the state transitions, 409 on a repeat, the queued and fenced message, the audit rows); **a test that a body with a value field gets 400**.
 
@@ -904,7 +983,7 @@ The breakdown, the reworded capability row and tier 3, the data-model line, and 
 
 #### 6.4 Merge watch and `SecretSynced` (controller)
 - The reconcile loop polls the branch PR of each `created` request (`BranchPR`, about every 60s, configurable).
-- On merge it marks the row and queues "PR #N merged: confirm ExternalSecret <ns>/<name> is SecretSynced with kubectl and report", which starts or resumes the session. A PR closed without merging ends the watch quietly.
+- On merge it marks the row and queues "PR #N merged: confirm ExternalSecret <ns>/<name> is SecretSynced with kubectl and report" (naming every ExternalSecret in the file), which starts or resumes the session. If the merged file differs from the one checked, the message says so. A PR closed without merging ends the watch quietly.
 - Acceptance: manager tests with a fake GitHub (merged gives one message; open gives none; closed gives none) and a test that a restart doesn't send the message twice.
 
 #### K1 Deploy and teach the flow (k3s-cluster; after the 6.4 release)

@@ -130,6 +130,8 @@ func buildPod(cfg Config, threadID, sessionID int64, name, model, mode string) *
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "workspace", MountPath: "/workspace"},
 					{Name: "tmp", MountPath: "/tmp"},
+					// Go, npm and lint caches (see the session Dockerfile), off the NFS PVC.
+					{Name: "cache", MountPath: "/cache"},
 				},
 				SecurityContext: &corev1.SecurityContext{
 					AllowPrivilegeEscalation: &no,
@@ -143,9 +145,9 @@ func buildPod(cfg Config, threadID, sessionID int64, name, model, mode string) *
 						corev1.ResourceEphemeralStorage: resource.MustParse("1Gi"),
 					},
 					Limits: corev1.ResourceList{
-						corev1.ResourceCPU:              resource.MustParse("2"),
-						corev1.ResourceMemory:           resource.MustParse("4Gi"),
-						corev1.ResourceEphemeralStorage: resource.MustParse("4Gi"),
+						corev1.ResourceCPU:              resource.MustParse("4"),
+						corev1.ResourceMemory:           resource.MustParse("8Gi"),
+						corev1.ResourceEphemeralStorage: resource.MustParse("8Gi"),
 					},
 				},
 			}},
@@ -154,6 +156,7 @@ func buildPod(cfg Config, threadID, sessionID int64, name, model, mode string) *
 					ClaimName: PVCName(threadID),
 				}}},
 				{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+				{Name: "cache", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 			},
 		},
 	}

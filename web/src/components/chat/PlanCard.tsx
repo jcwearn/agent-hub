@@ -25,9 +25,11 @@ export function PlanCard({ threadId, item }: { threadId: number; item: Permissio
       <span className="truncate">
         {d
           ? d.allow
-            ? d.mode === 'acceptEdits'
-              ? 'Plan approved, auto-accepting edits'
-              : 'Plan approved'
+            ? d.mode === 'auto'
+              ? 'Plan approved, in auto mode'
+              : d.mode === 'acceptEdits'
+                ? 'Plan approved, auto-accepting edits'
+                : 'Plan approved'
             : `Kept planning${d.message ? `: ${d.message}` : ''}`
           : 'Plan (no longer waiting)'}
         {d?.by && ` (${d.by})`}
@@ -67,9 +69,9 @@ export function PlanCard({ threadId, item }: { threadId: number; item: Permissio
           <Button
             size="sm"
             disabled={sending}
-            onClick={() => decide({ allow: true, mode: 'acceptEdits' })}
+            onClick={() => decide({ allow: true, mode: 'auto' })}
           >
-            Approve and auto-accept edits
+            Approve in auto mode
           </Button>
           <Button
             size="sm"

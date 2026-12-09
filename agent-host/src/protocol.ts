@@ -42,7 +42,7 @@ export interface FilesResultFrame {
 }
 
 /** The permission modes the hub offers. */
-export type Mode = 'default' | 'acceptEdits' | 'plan'
+export type Mode = 'default' | 'acceptEdits' | 'plan' | 'auto'
 
 /** Whether the agent is busy (a turn is running, or tasks are in the
  * background), and the permission mode it is in. */
@@ -253,7 +253,7 @@ export type DownFrame =
   | SetModeFrame
   | PermissionDecisionFrame
 
-const modes = new Set(['default', 'acceptEdits', 'plan'])
+const modes = new Set(['default', 'acceptEdits', 'plan', 'auto'])
 
 const isRepo = (v: unknown): boolean =>
   typeof v === 'string' &&

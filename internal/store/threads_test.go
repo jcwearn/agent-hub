@@ -179,14 +179,14 @@ func TestSetThreadMode(t *testing.T) {
 	s := openTestStore(t)
 	ctx := t.Context()
 	th := newThread(t, s)
-	if th.Mode != ModeAcceptEdits {
-		t.Errorf("new thread mode = %q, want acceptEdits", th.Mode)
+	if th.Mode != ModeAuto {
+		t.Errorf("new thread mode = %q, want auto", th.Mode)
 	}
 	got, err := s.SetThreadMode(ctx, th.ID, ModePlan)
 	if err != nil || got.Mode != ModePlan {
 		t.Errorf("SetThreadMode = %+v, %v", got, err)
 	}
-	for _, bad := range []string{"", "bypassPermissions", "auto", "Plan"} {
+	for _, bad := range []string{"", "bypassPermissions", "dontAsk", "Plan"} {
 		if _, err := s.SetThreadMode(ctx, th.ID, bad); !errors.Is(err, ErrInvalidMode) {
 			t.Errorf("mode %q: err = %v, want ErrInvalidMode", bad, err)
 		}

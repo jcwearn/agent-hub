@@ -23,7 +23,7 @@ var ErrInvalidModel = errors.New("model must be at most 100 characters, with no 
 // ErrInvalidMode is returned for a permission mode the hub does not offer.
 var ErrInvalidMode = errors.New("mode must be default, acceptEdits, plan or auto")
 
-// Permission modes a thread can be in. A new thread starts in ModeAuto.
+// Permission modes a thread can be in. A new thread starts in ModeAcceptEdits.
 const (
 	ModeDefault     = "default"
 	ModeAcceptEdits = "acceptEdits"

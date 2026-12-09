@@ -18,7 +18,6 @@ export interface Violation {
 /** Settings for the policy tier: the CLI's own deny rules, checked before any
  * hook. They catch the plain forms; the hook catches the rest. */
 export const managedSettings = {
-  disableAutoMode: 'disable' as const,
   permissions: {
     deny: [
       'Bash(gh pr merge)',

@@ -1,4 +1,7 @@
 GOLANGCI_VERSION := $(shell cat .golangci-lint-version)
+# An installed golangci-lint at the pinned version (the session image has
+# one), else build it.
+GOLANGCI := $(if $(filter $(GOLANGCI_VERSION),$(shell golangci-lint version --short 2>/dev/null)),golangci-lint,go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_VERSION))
 IMAGE ?= ghcr.io/jcwearn/agent-hub
 
 .PHONY: help
@@ -26,7 +29,7 @@ test: ## Run the Go tests with the race detector, then the SPA and agent-host te
 
 .PHONY: lint
 lint: ## Run golangci-lint at the pinned version, then format and lint (SPA and agent-host) and both typechecks
-	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_VERSION) run
+	$(GOLANGCI) run
 	npm run format:check
 	npm run lint
 	npm run typecheck

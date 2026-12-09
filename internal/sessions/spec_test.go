@@ -42,7 +42,7 @@ func TestPodSpec(t *testing.T) {
 	if c.Image != cfg.Image {
 		t.Errorf("image = %q", c.Image)
 	}
-	if c.Resources.Limits.Memory().String() != "4Gi" || c.Resources.Requests.Cpu().String() != "250m" {
+	if c.Resources.Limits.Memory().String() != "8Gi" || c.Resources.Requests.Cpu().String() != "250m" {
 		t.Errorf("resources = %+v", c.Resources)
 	}
 
@@ -86,7 +86,7 @@ func TestPodSpec(t *testing.T) {
 	for _, m := range c.VolumeMounts {
 		mounts[m.Name] = m.MountPath
 	}
-	if mounts["workspace"] != "/workspace" || mounts["tmp"] != "/tmp" {
+	if mounts["workspace"] != "/workspace" || mounts["tmp"] != "/tmp" || mounts["cache"] != "/cache" {
 		t.Errorf("mounts = %v", mounts)
 	}
 	if claim := spec.Volumes[0].PersistentVolumeClaim; claim == nil || claim.ClaimName != "thread-4" {

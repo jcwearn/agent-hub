@@ -23,6 +23,9 @@ FROM mikefarah/yq:4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1
 FROM ghcr.io/opentofu/opentofu:1.13.11-minimal@sha256:e7cb7de7e0da44750e7023987ce7a9792c32965a538d21427dce33015fdb607e AS tofu
 FROM ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e AS kubeconform
 FROM stackrox/kube-linter:v0.8.3@sha256:f2bfce7879206d32f69ab6572c376f916643f54ca291ac38cf7d01ef591ff3f9 AS kube-linter
+# Matches agent-hub's .golangci-lint-version; make lint falls back to go run
+# when they differ.
+FROM golangci/golangci-lint:v2.15.0@sha256:fbfcfd12a6f8d7f1b97b3362ca80fc2a244d46863148c73cb88e7793af96c481 AS golangci-lint
 
 FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS tools
 
@@ -63,9 +66,11 @@ RUN set -eu; \
 FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 
 # tini as PID 1: Node reaps nothing, so a killed tool process would otherwise
-# stay a zombie.
+# stay a zombie. make runs the repos' checks; gcc and libc6-dev let
+# `go test -race` build (the race detector needs cgo).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git jq ripgrep tini \
+      make gcc libc6-dev \
       python3 python3-pip python3-venv \
  && rm -rf /var/lib/apt/lists/*
 
@@ -76,6 +81,7 @@ COPY --from=yq /usr/bin/yq /usr/local/bin/yq
 COPY --from=tofu /usr/local/bin/tofu /usr/local/bin/tofu
 COPY --from=kubeconform /kubeconform /usr/local/bin/kubeconform
 COPY --from=kube-linter /kube-linter /usr/local/bin/kube-linter
+COPY --from=golangci-lint /usr/bin/golangci-lint /usr/local/bin/golangci-lint
 
 WORKDIR /opt/agent-host
 COPY package.json package-lock.json ./
@@ -85,16 +91,23 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY entrypoint.sh ./
 COPY src/ src/
 
-# Everything a tool writes goes under HOME, on the thread's PVC: Go's module
-# and build caches, `go install` and `pip install --user` binaries, tofu's
-# plugins. GOTOOLCHAIN=local keeps go from downloading another toolchain.
+# What a tool installs goes under HOME, on the thread's PVC: `go install` and
+# `pip install --user` binaries, tofu's plugins. The Go, npm and lint caches
+# go to /cache, a node-local emptyDir, because building through the PVC's
+# NFS share is slow; they refill after a pod restart. GOTOOLCHAIN=local keeps
+# go from downloading another toolchain. NODE_ENV is left unset: agent-host
+# doesn't read it, and set to production it makes `npm ci` in the agent's
+# repos skip dev dependencies and React's tests fail.
 # Debian marks its Python as externally managed; with the root filesystem
 # read-only nothing can touch the system packages anyway, so pip may install
 # to the user site, which is on the PVC.
 ENV HOME=/workspace/.home \
     WORKSPACE=/workspace \
     DISABLE_AUTOUPDATER=1 \
-    NODE_ENV=production \
+    GOCACHE=/cache/go-build \
+    GOMODCACHE=/cache/go-mod \
+    GOLANGCI_LINT_CACHE=/cache/golangci-lint \
+    npm_config_cache=/cache/npm \
     GOTOOLCHAIN=local \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     PATH=/workspace/.home/.local/bin:/workspace/.home/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

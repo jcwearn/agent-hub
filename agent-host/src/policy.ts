@@ -591,7 +591,7 @@ function optionValues(args: string[], ...names: string[]): string[] {
 
 /** The release labels the github-proxy lets agents add to their own PRs and
  * issues without approval (internal/ghproxy freeLabels). */
-const freeLabels = new Set(['release:minor', 'release:skip'])
+const freeLabels = new Set(['release:skip', 'release:patch', 'release:minor', 'release:major'])
 
 const onlyFree = (labels: string[]): boolean =>
   labels.length > 0 && labels.every((l) => freeLabels.has(l))

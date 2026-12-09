@@ -61,9 +61,10 @@ var restRules = []restRule{
 }
 
 // freeLabels may go on the agents' own PRs and issues without approval: the
-// release labels every PR needs. Others (release:major included) and any
-// removal still need approval.
-var freeLabels = map[string]bool{"release:minor": true, "release:skip": true}
+// release labels every PR needs. They take effect only when the user merges,
+// and the label is on the PR for review. Other labels and any removal still
+// need approval.
+var freeLabels = map[string]bool{"release:skip": true, "release:patch": true, "release:minor": true, "release:major": true}
 
 // addLabels allows adding only release labels, by name, to the agent's own
 // PR or issue.

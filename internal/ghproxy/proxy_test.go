@@ -351,7 +351,7 @@ func TestRefusals(t *testing.T) {
 		{"approve", "POST", "/github/api/repos/octo/app/pulls/2/reviews", `{"event":"APPROVE"}`, "deny", "approving"},
 		{"delete the repo", "DELETE", "/github/api/repos/octo/app", ``, "deny", "repository"},
 		{"delete a branch through the API", "DELETE", "/github/api/repos/octo/app/git/refs/heads/agent/x", ``, "deny", "refs"},
-		{"labels", "POST", "/github/api/repos/octo/app/issues/1/labels", `{"labels":["release:major"]}`, "needs_approval", "approval first"},
+		{"labels", "POST", "/github/api/repos/octo/app/issues/1/labels", `{"labels":["bug"]}`, "needs_approval", "approval first"},
 		{"close someone else's PR", "PATCH", "/github/api/repos/octo/app/pulls/2", `{"state":"closed"}`, "needs_approval", "jcwearn"},
 		{"outside the registry", "GET", "/github/api/repos/someone/else", ``, "deny", "registry"},
 		{"bad method", "OPTIONS", "/github/api/repos/octo/app", ``, "deny", "OPTIONS"},

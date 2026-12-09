@@ -56,6 +56,7 @@ var nodes = map[string]Node{
 	"L_minor":     {Repo: "octo/app", Name: "release:minor"},
 	"L_skip":      {Repo: "octo/app", Name: "release:skip"},
 	"L_major":     {Repo: "octo/app", Name: "release:major"},
+	"L_bug":       {Repo: "octo/app", Name: "bug"},
 	"L_elsewhere": {Repo: "someone/else", Name: "release:minor"},
 }
 
@@ -129,7 +130,8 @@ func TestREST(t *testing.T) {
 		// Needs in-UI approval.
 		{"close someone else's PR", "PATCH", "/repos/octo/app/pulls/2", `{"state":"closed"}`, Approve, "jcwearn"},
 		{"close someone else's issue with a reason", "PATCH", "/repos/octo/app/issues/3", `{"state":"closed","state_reason":"not_planned"}`, Approve, "renovate[bot]"},
-		{"add labels", "POST", "/repos/octo/app/issues/1/labels", `{"labels":["release:major"]}`, Approve, "labels"},
+		{"add labels", "POST", "/repos/octo/app/issues/1/labels", `{"labels":["bug"]}`, Approve, "labels"},
+		{"release:major on own PR", "POST", "/repos/octo/app/issues/1/labels", `{"labels":["release:major"]}`, Allow, ""},
 		{"a release label with another", "POST", "/repos/octo/app/issues/1/labels", `{"labels":["release:minor","bug"]}`, Approve, "labels"},
 		{"release label on someone else's PR", "POST", "/repos/octo/app/issues/2/labels", `{"labels":["release:minor"]}`, Approve, "labels"},
 		{"release label as objects", "POST", "/repos/octo/app/issues/1/labels", `{"labels":[{"name":"release:minor"}]}`, Approve, "labels"},
@@ -236,7 +238,8 @@ func TestGraphQL(t *testing.T) {
 		{"close via updateIssue", `mutation { updateIssue(input: {id: "I_human", state: CLOSED}) { clientMutationId } }`, nil, Approve, "", nil},
 		{"add labels", `mutation { addLabelsToLabelable(input: {labelableId: "PR_bot", labelIds: ["L1"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
 		{"remove labels", `mutation { removeLabelsFromLabelable(input: {labelableId: "PR_bot", labelIds: ["L1"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
-		{"release:major", `mutation { addLabelsToLabelable(input: {labelableId: "PR_bot", labelIds: ["L_major"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
+		{"release:major", `mutation { addLabelsToLabelable(input: {labelableId: "PR_bot", labelIds: ["L_major"]}) { clientMutationId } }`, nil, Allow, "", nil},
+		{"another label", `mutation { addLabelsToLabelable(input: {labelableId: "PR_bot", labelIds: ["L_bug"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
 		{"remove a release label", `mutation { removeLabelsFromLabelable(input: {labelableId: "PR_bot", labelIds: ["L_minor"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
 		{"release label on someone else's PR", `mutation { addLabelsToLabelable(input: {labelableId: "PR_human", labelIds: ["L_minor"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
 		{"release label from another repo", `mutation { addLabelsToLabelable(input: {labelableId: "PR_bot", labelIds: ["L_elsewhere"]}) { clientMutationId } }`, nil, Approve, "labels", nil},

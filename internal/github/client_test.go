@@ -50,6 +50,7 @@ func TestNode(t *testing.T) {
 		"I_human": `{"data":{"node":{"__typename":"Issue","number":9,"repository":{"nameWithOwner":"octo/Repo-1"},"author":{"__typename":"User","login":"jcwearn"}}}}`,
 		"R_repo":  `{"data":{"node":{"__typename":"Repository","nameWithOwner":"octo/Repo-2"}}}`,
 		"U_user":  `{"data":{"node":{"__typename":"User"}}}`,
+		"L_label": `{"data":{"node":{"__typename":"Label","name":"release:minor","repository":{"nameWithOwner":"octo/Repo-3"}}}}`,
 		"missing": `{"data":{"node":null}}`,
 		"bad":     `{"data":null,"errors":[{"message":"Could not resolve to a node"}]}`,
 	}
@@ -69,6 +70,7 @@ func TestNode(t *testing.T) {
 		"I_human": {Repo: "octo/Repo-1", Author: "jcwearn", Number: 9},
 		"R_repo":  {Repo: "octo/Repo-2"},
 		"U_user":  {},
+		"L_label": {Repo: "octo/Repo-3", Name: "release:minor"},
 	} {
 		if got, err := c.Node(t.Context(), id); err != nil || got != want {
 			t.Errorf("Node(%s) = %+v, %v; want %+v", id, got, err, want)

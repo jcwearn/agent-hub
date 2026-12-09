@@ -58,13 +58,16 @@ type NodeInfo struct {
 	Author string
 	// Number is an issue's or PR's number, 0 for other nodes.
 	Number int
+	// Name is a label's name, "" for other nodes.
+	Name string
 }
 
 const nodeQuery = `query($id: ID!) { node(id: $id) { __typename
   ... on Repository { nameWithOwner }
   ... on RepositoryNode { repository { nameWithOwner } }
   ... on Issue { number author { __typename login } }
-  ... on PullRequest { number author { __typename login } } } }`
+  ... on PullRequest { number author { __typename login } }
+  ... on Label { name repository { nameWithOwner } } } }`
 
 // Node resolves a GraphQL node id. An author that is a GitHub App's bot gets
 // the REST spelling, "name[bot]", so one comparison works for both APIs.
@@ -85,7 +88,8 @@ func (c *Client) Node(ctx context.Context, id string) (NodeInfo, error) {
 				Repository    *struct {
 					NameWithOwner string `json:"nameWithOwner"`
 				} `json:"repository"`
-				Number int `json:"number"`
+				Number int    `json:"number"`
+				Name   string `json:"name"`
 				Author *struct {
 					Typename string `json:"__typename"`
 					Login    string `json:"login"`
@@ -107,7 +111,7 @@ func (c *Client) Node(ctx context.Context, id string) (NodeInfo, error) {
 	if n == nil {
 		return NodeInfo{}, errors.New("no such node")
 	}
-	info := NodeInfo{Number: n.Number}
+	info := NodeInfo{Number: n.Number, Name: n.Name}
 	switch {
 	case n.Typename == "Repository":
 		info.Repo = n.NameWithOwner

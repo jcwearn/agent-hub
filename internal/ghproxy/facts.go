@@ -42,7 +42,7 @@ func (f liveFacts) Author(ctx context.Context, repo string, n int) (string, erro
 
 func (f liveFacts) Node(ctx context.Context, id string) (Node, error) {
 	n, err := f.gh.Node(ctx, id)
-	return Node{Repo: n.Repo, Author: n.Author, Number: n.Number}, err
+	return Node{Repo: n.Repo, Author: n.Author, Number: n.Number, Name: n.Name}, err
 }
 
 func (f liveFacts) RefOwner(ctx context.Context, repo, ref string) (thread int64, ok bool, err error) {

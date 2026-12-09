@@ -45,14 +45,18 @@ func (facts) Author(_ context.Context, repo string, n int) (string, error) {
 }
 
 var nodes = map[string]Node{
-	"R_app":      {Repo: "octo/app"},
-	"R_other":    {Repo: "someone/else"},
-	"PR_bot":     {Repo: "octo/app", Author: bot},
-	"PR_human":   {Repo: "octo/app", Author: "jcwearn", Number: 2},
-	"I_human":    {Repo: "octo/app", Author: "jcwearn", Number: 5},
-	"PR_other":   {Repo: "someone/else", Author: bot},
-	"PRR_review": {Repo: "octo/app"},
-	"U_user":     {},
+	"R_app":       {Repo: "octo/app"},
+	"R_other":     {Repo: "someone/else"},
+	"PR_bot":      {Repo: "octo/app", Author: bot},
+	"PR_human":    {Repo: "octo/app", Author: "jcwearn", Number: 2},
+	"I_human":     {Repo: "octo/app", Author: "jcwearn", Number: 5},
+	"PR_other":    {Repo: "someone/else", Author: bot},
+	"PRR_review":  {Repo: "octo/app"},
+	"U_user":      {},
+	"L_minor":     {Repo: "octo/app", Name: "release:minor"},
+	"L_skip":      {Repo: "octo/app", Name: "release:skip"},
+	"L_major":     {Repo: "octo/app", Name: "release:major"},
+	"L_elsewhere": {Repo: "someone/else", Name: "release:minor"},
 }
 
 func (facts) Node(_ context.Context, id string) (Node, error) {
@@ -117,6 +121,7 @@ func TestREST(t *testing.T) {
 		{"pending review", "POST", "/repos/octo/app/pulls/2/reviews", `{"body":"x"}`, Allow, ""},
 		{"open an issue", "POST", "/repos/octo/app/issues", `{"title":"t"}`, Allow, ""},
 		{"open an issue, empty labels", "POST", "/repos/octo/app/issues", `{"title":"t","labels":[]}`, Allow, ""},
+		{"release labels on own PR", "POST", "/repos/octo/app/issues/1/labels", `{"labels":["release:minor","release:skip"]}`, Allow, ""},
 		{"re-run", "POST", "/repos/octo/app/actions/runs/9/rerun", "", Allow, ""},
 		{"re-run failed jobs", "POST", "/repos/octo/app/actions/runs/9/rerun-failed-jobs", "", Allow, ""},
 		{"re-run a job", "POST", "/repos/octo/app/actions/jobs/9/rerun", "", Allow, ""},
@@ -125,6 +130,10 @@ func TestREST(t *testing.T) {
 		{"close someone else's PR", "PATCH", "/repos/octo/app/pulls/2", `{"state":"closed"}`, Approve, "jcwearn"},
 		{"close someone else's issue with a reason", "PATCH", "/repos/octo/app/issues/3", `{"state":"closed","state_reason":"not_planned"}`, Approve, "renovate[bot]"},
 		{"add labels", "POST", "/repos/octo/app/issues/1/labels", `{"labels":["release:major"]}`, Approve, "labels"},
+		{"a release label with another", "POST", "/repos/octo/app/issues/1/labels", `{"labels":["release:minor","bug"]}`, Approve, "labels"},
+		{"release label on someone else's PR", "POST", "/repos/octo/app/issues/2/labels", `{"labels":["release:minor"]}`, Approve, "labels"},
+		{"release label as objects", "POST", "/repos/octo/app/issues/1/labels", `{"labels":[{"name":"release:minor"}]}`, Approve, "labels"},
+		{"release label replacing others", "PUT", "/repos/octo/app/issues/1/labels", `{"labels":["release:minor"]}`, Approve, "labels"},
 		{"set labels", "PUT", "/repos/octo/app/issues/1/labels", `{"labels":["x"]}`, Approve, "labels"},
 		{"remove a label", "DELETE", "/repos/octo/app/issues/1/labels/x", "", Approve, "labels"},
 		{"remove all labels", "DELETE", "/repos/octo/app/issues/1/labels", "", Approve, "labels"},
@@ -218,6 +227,8 @@ func TestGraphQL(t *testing.T) {
 		{"close own PR", `mutation { closePullRequest(input: {pullRequestId: "PR_bot"}) { clientMutationId } }`, nil, Allow, "", nil},
 		{"review COMMENT", `mutation { addPullRequestReview(input: {pullRequestId: "PR_human", event: COMMENT, body: "x"}) { clientMutationId } }`, nil, Allow, "", nil},
 		{"review thread", `mutation { addPullRequestReviewThread(input: {pullRequestReviewId: "PRR_review", body: "x", path: "a", line: 1}) { clientMutationId } }`, nil, Allow, "", nil},
+		{"release labels on own PR", `mutation { addLabelsToLabelable(input: {labelableId: "PR_bot", labelIds: ["L_minor", "L_skip"]}) { clientMutationId } }`, nil, Allow, "", nil},
+		{"release label on own PR edit", `mutation { updatePullRequest(input: {pullRequestId: "PR_bot", labelIds: ["L_minor"]}) { clientMutationId } }`, nil, Allow, "", nil},
 
 		// Needs approval.
 		{"close someone else's PR", `mutation { closePullRequest(input: {pullRequestId: "PR_human"}) { clientMutationId } }`, nil, Approve, "jcwearn", nil},
@@ -225,6 +236,10 @@ func TestGraphQL(t *testing.T) {
 		{"close via updateIssue", `mutation { updateIssue(input: {id: "I_human", state: CLOSED}) { clientMutationId } }`, nil, Approve, "", nil},
 		{"add labels", `mutation { addLabelsToLabelable(input: {labelableId: "PR_bot", labelIds: ["L1"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
 		{"remove labels", `mutation { removeLabelsFromLabelable(input: {labelableId: "PR_bot", labelIds: ["L1"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
+		{"release:major", `mutation { addLabelsToLabelable(input: {labelableId: "PR_bot", labelIds: ["L_major"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
+		{"remove a release label", `mutation { removeLabelsFromLabelable(input: {labelableId: "PR_bot", labelIds: ["L_minor"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
+		{"release label on someone else's PR", `mutation { addLabelsToLabelable(input: {labelableId: "PR_human", labelIds: ["L_minor"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
+		{"release label from another repo", `mutation { addLabelsToLabelable(input: {labelableId: "PR_bot", labelIds: ["L_elsewhere"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
 		{"labels on own PR edit", `mutation { updatePullRequest(input: {pullRequestId: "PR_bot", labelIds: ["L1"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
 		{"issue with labels", `mutation { createIssue(input: {repositoryId: "R_app", title: "t", labelIds: ["L1"]}) { clientMutationId } }`, nil, Approve, "labels", nil},
 

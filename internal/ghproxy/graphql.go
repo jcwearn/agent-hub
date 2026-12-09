@@ -144,7 +144,7 @@ var mutationRules = map[string]mutationRule{
 		return p.closeNode(ctx, in, "issueId")
 	},
 	"addLabelsToLabelable": func(ctx context.Context, p *Policy, in map[string]any) Decision {
-		return p.onNode(ctx, in, "labelableId", labelsOn)
+		return p.onNode(ctx, in, "labelableId", func(n Node) Decision { return p.addLabels(ctx, n, in) })
 	},
 	"removeLabelsFromLabelable": func(ctx context.Context, p *Policy, in map[string]any) Decision {
 		return p.onNode(ctx, in, "labelableId", labelsOn)
@@ -225,6 +225,23 @@ func labelsOn(n Node) Decision {
 	return approve("labels can drive release workflows").asking(store.ActionLabel, "", number(n.Number))
 }
 
+// addLabels allows only release labels (freeLabels) on the agent's own PR or
+// issue n, from the same repo; any other label change needs approval.
+func (p *Policy) addLabels(ctx context.Context, n Node, in map[string]any) Decision {
+	ids, _ := in["labelIds"].([]any)
+	if !p.isBot(n.Author) || len(ids) == 0 {
+		return labelsOn(n)
+	}
+	for _, v := range ids {
+		id, _ := v.(string)
+		l, err := p.Facts.Node(ctx, id)
+		if err != nil || !freeLabels[l.Name] || !strings.EqualFold(l.Repo, n.Repo) {
+			return labelsOn(n)
+		}
+	}
+	return allow("add a release label to the agent's own PR or issue")
+}
+
 func closing(n Node) Decision {
 	return approve("closing an issue or PR "+n.Author+" opened").asking(store.ActionClose, "", number(n.Number))
 }
@@ -234,7 +251,7 @@ func closing(n Node) Decision {
 func (p *Policy) editNode(ctx context.Context, in map[string]any, key string) Decision {
 	return p.onNode(ctx, in, key, func(n Node) Decision {
 		if hasItems(in["labelIds"]) {
-			return labelsOn(n)
+			return p.addLabels(ctx, n, in)
 		}
 		if p.isBot(n.Author) {
 			return allow("edit the agent's own issue or PR")

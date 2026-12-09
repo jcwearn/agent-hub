@@ -121,6 +121,8 @@ type Node struct {
 	Author string
 	// Number is the PR's or issue's number; 0 for other node types.
 	Number int
+	// Name is a label's name; "" for other node types.
+	Name string
 }
 
 // Facts answers the policy's questions about GitHub and the hub. A lookup

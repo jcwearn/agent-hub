@@ -575,6 +575,27 @@ function optionValue(args: string[], ...names: string[]): string | undefined {
   return undefined
 }
 
+/** Every value given for the options, across repeats, comma-split as gh does
+ * for labels. */
+function optionValues(args: string[], ...names: string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    for (const n of names) {
+      if (a === n && i + 1 < args.length) out.push(args[i + 1]!)
+      else if (a.startsWith(`${n}=`)) out.push(a.slice(n.length + 1))
+    }
+  }
+  return out.flatMap((v) => v.split(',')).map((v) => v.trim())
+}
+
+/** The release labels the github-proxy lets agents add to their own PRs and
+ * issues without approval (internal/ghproxy freeLabels). */
+const freeLabels = new Set(['release:minor', 'release:skip'])
+
+const onlyFree = (labels: string[]): boolean =>
+  labels.length > 0 && labels.every((l) => freeLabels.has(l))
+
 function hasOption(args: string[], ...names: string[]): boolean {
   return args.some((a) => names.some((n) => a === n || a.startsWith(`${n}=`)))
 }
@@ -594,13 +615,18 @@ function ghApprovals(args: string[], dir: string | undefined): ApprovalAsk[] {
     const n = url?.n ?? (/^#?\d+$/.test(subject) ? subject.replace('#', '') : '')
     const repo = url?.repo ?? flagRepo
     if (verb === 'close') return [ask('close', n, repo)]
-    if (hasOption(args, '--add-label', '--remove-label')) return [ask('label', n, repo)]
+    if (
+      hasOption(args, '--remove-label') ||
+      (hasOption(args, '--add-label') && !onlyFree(optionValues(args, '--add-label')))
+    )
+      return [ask('label', n, repo)]
     return []
   }
   if (
     (group === 'pr' || group === 'issue') &&
     verb === 'create' &&
-    hasOption(args, '-l', '--label')
+    hasOption(args, '-l', '--label') &&
+    !onlyFree(optionValues(args, '-l', '--label'))
   )
     return [ask('label', '')]
   if (group === 'workflow' && verb === 'run') return [ask('workflow', subject)]

@@ -50,7 +50,7 @@ var restRules = []restRule{
 	{http.MethodPost, "issues", createIssue},
 	{http.MethodPatch, "issues/{n}", editIssue},
 	{http.MethodPost, "issues/{n}/comments", fixed(Allow, "comment on an issue or PR")},
-	{http.MethodPost, "issues/{n}/labels", labels},
+	{http.MethodPost, "issues/{n}/labels", addLabels},
 	{http.MethodPut, "issues/{n}/labels", labels},
 	{http.MethodDelete, "issues/{n}/labels", labels},
 	{http.MethodDelete, "issues/{n}/labels/{id}", labels},
@@ -58,6 +58,32 @@ var restRules = []restRule{
 	{http.MethodPost, "actions/runs/{id}/rerun-failed-jobs", fixed(Allow, "re-run failed jobs")},
 	{http.MethodPost, "actions/jobs/{id}/rerun", fixed(Allow, "re-run a job")},
 	{http.MethodPost, "actions/workflows/{id}/dispatches", dispatch},
+}
+
+// freeLabels may go on the agents' own PRs and issues without approval: the
+// release labels every PR needs. Others (release:major included) and any
+// removal still need approval.
+var freeLabels = map[string]bool{"release:minor": true, "release:skip": true}
+
+// addLabels allows adding only release labels, by name, to the agent's own
+// PR or issue.
+func addLabels(ctx context.Context, p *Policy, c restCall) Decision {
+	var body struct {
+		Labels []string `json:"labels"`
+	}
+	if json.Unmarshal(c.body, &body) != nil || len(body.Labels) == 0 {
+		return labels(ctx, p, c)
+	}
+	for _, l := range body.Labels {
+		if !freeLabels[l] {
+			return labels(ctx, p, c)
+		}
+	}
+	author, err := p.Facts.Author(ctx, c.repo, c.n)
+	if err != nil || !p.isBot(author) {
+		return labels(ctx, p, c)
+	}
+	return allow("add a release label to the agent's own PR or issue", c.repo)
 }
 
 func labels(_ context.Context, _ *Policy, c restCall) Decision {

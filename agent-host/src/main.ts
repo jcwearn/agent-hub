@@ -84,7 +84,7 @@ const host: Host = new Host({
     // The whole workspace stays readable without prompts: repos added later
     // sit beside the one the session started in.
     additionalDirectories: [workspace],
-    permissionMode: (process.env.START_MODE || 'auto') as PermissionMode,
+    permissionMode: (process.env.START_MODE || 'acceptEdits') as PermissionMode,
     includePartialMessages: true,
     settingSources: ['user', 'project', 'local'],
     skills: 'all',

@@ -247,6 +247,8 @@ test('a refused Bash command is denied with its reason and reported', async () =
     },
   ])
   assert.ok(fake.options.managedSettings?.permissions?.deny?.includes('Bash(gh pr merge *)'))
+  // Plan mode needs auto mode available to run read-only checks without asking.
+  assert.equal((fake.options.managedSettings as Record<string, unknown>).disableAutoMode, undefined)
   fake.end()
 })
 

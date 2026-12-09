@@ -25,12 +25,16 @@ describe('PlanCard', () => {
     expect(screen.getByRole('heading', { name: 'Add a README' })).toBeTruthy()
   })
 
-  it('approves into accept-edits or the default mode', async () => {
+  it('approves into accept-edits, auto or the default mode', async () => {
     const body = stubFetch()
     const { unmount } = render(<PlanCard threadId={3} item={plan} />)
     await userEvent.click(screen.getByRole('button', { name: 'Approve and auto-accept edits' }))
     expect(body()).toEqual({ allow: true, mode: 'acceptEdits' })
     unmount()
+    const auto = render(<PlanCard threadId={3} item={plan} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Approve in auto mode' }))
+    expect(body()).toEqual({ allow: true, mode: 'auto' })
+    auto.unmount()
     render(<PlanCard threadId={3} item={plan} />)
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(body()).toEqual({ allow: true, mode: 'default' })
@@ -57,6 +61,13 @@ describe('PlanCard', () => {
     )
     expect(screen.queryByRole('button')).toBeNull()
     expect(screen.getByText('Plan approved, auto-accepting edits (me)')).toBeTruthy()
+    rerender(
+      <PlanCard
+        threadId={3}
+        item={{ ...plan, decision: { allow: true, by: 'me', mode: 'auto' } }}
+      />,
+    )
+    expect(screen.getByText('Plan approved, in auto mode (me)')).toBeTruthy()
     rerender(
       <PlanCard
         threadId={3}

@@ -11,6 +11,8 @@ describe('SessionSettings', () => {
     expect(picker.value).toBe('acceptEdits')
     await userEvent.selectOptions(picker, 'plan')
     expect(onMode).toHaveBeenCalledWith('plan')
+    await userEvent.selectOptions(picker, 'auto')
+    expect(onMode).toHaveBeenCalledWith('auto')
   })
 
   it('changes the model, and shows a failure', async () => {

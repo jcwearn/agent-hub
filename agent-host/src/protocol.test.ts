@@ -71,3 +71,11 @@ test('up fixtures match the frame types', () => {
     'every up frame type has a fixture',
   )
 })
+
+test('auto mode is accepted, bypass never is', () => {
+  const auto = { type: 'set_mode', mode: 'auto' }
+  assert.deepEqual(parseDown(JSON.stringify(auto)), auto)
+  const decision = { type: 'permission_decision', id: 'x', allow: true, mode: 'auto' }
+  assert.deepEqual(parseDown(JSON.stringify(decision)), decision)
+  assert.throws(() => parseDown(JSON.stringify({ type: 'set_mode', mode: 'bypassPermissions' })))
+})

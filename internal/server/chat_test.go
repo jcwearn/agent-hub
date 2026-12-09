@@ -659,7 +659,7 @@ func TestChatRequestChecks(t *testing.T) {
 		{http.MethodPost, "/messages", `{"clientId":"44444444-4444-4444-8444-444444444444","text":"  "}`, http.StatusUnprocessableEntity},
 		{http.MethodPatch, "/model", `{"model":"has space"}`, http.StatusUnprocessableEntity},
 		{http.MethodPatch, "/mode", `{"mode":"bypassPermissions"}`, http.StatusUnprocessableEntity},
-		{http.MethodPost, "/permissions/r", `{"allow":true,"mode":"auto"}`, http.StatusUnprocessableEntity},
+		{http.MethodPost, "/permissions/r", `{"allow":true,"mode":"bypassPermissions"}`, http.StatusUnprocessableEntity},
 		{http.MethodPost, "/permissions/r", `{"allow":false,"mode":"plan"}`, http.StatusUnprocessableEntity},
 		{http.MethodPost, "/permissions/r", `{"allow":false,"answers":{"q":"a"}}`, http.StatusUnprocessableEntity},
 		{http.MethodPost, "/permissions/r", `{"allow":false,"remember":true}`, http.StatusUnprocessableEntity},

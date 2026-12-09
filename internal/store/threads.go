@@ -21,18 +21,19 @@ var ErrInvalidTitle = errors.New("title must be 1 to 200 characters")
 var ErrInvalidModel = errors.New("model must be at most 100 characters, with no spaces")
 
 // ErrInvalidMode is returned for a permission mode the hub does not offer.
-var ErrInvalidMode = errors.New("mode must be default, acceptEdits or plan")
+var ErrInvalidMode = errors.New("mode must be default, acceptEdits, plan or auto")
 
-// Permission modes a thread can be in. A new thread starts in ModeAcceptEdits.
+// Permission modes a thread can be in. A new thread starts in ModeAuto.
 const (
 	ModeDefault     = "default"
 	ModeAcceptEdits = "acceptEdits"
 	ModePlan        = "plan"
+	ModeAuto        = "auto"
 )
 
 // ValidMode reports whether mode is one the hub offers.
 func ValidMode(mode string) bool {
-	return mode == ModeDefault || mode == ModeAcceptEdits || mode == ModePlan
+	return mode == ModeDefault || mode == ModeAcceptEdits || mode == ModePlan || mode == ModeAuto
 }
 
 // MaxModelLen is the longest model name the schema accepts.

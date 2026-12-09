@@ -13,7 +13,7 @@ export interface Thread {
   updatedAt: string
 }
 
-export type Mode = 'default' | 'acceptEdits' | 'plan'
+export type Mode = 'default' | 'acceptEdits' | 'plan' | 'auto'
 
 export const MAX_TITLE_LENGTH = 200
 

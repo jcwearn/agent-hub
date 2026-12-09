@@ -26,6 +26,7 @@ const MODELS = [
 const MODES: { value: Mode; label: string }[] = [
   { value: 'default', label: 'Ask before edits' },
   { value: 'acceptEdits', label: 'Accept edits' },
+  { value: 'auto', label: 'Auto mode' },
   { value: 'plan', label: 'Plan mode' },
 ]
 

@@ -931,7 +931,6 @@ The breakdown, the reworded capability row and tier 3, the data-model line, and 
 - **9. Webhooks:** a public `/webhooks/github` endpoint via a Tailscale Funnel ingress (the same pattern as the Flux webhook), HMAC-verified. Automatic PR review on tracked repos, guided by a per-repo review guide (e.g. `.claude/review.md`).
 - **10. Scheduled tasks:** cron automations, starting with the job-search skill. This needs the jobspy/jobsync MCPs to be reachable from pods.
 - **11. Renovate CI fixer:** investigate Renovate PRs with failing CI and push fixes to the `renovate/*` branch, pre-approved for that automation.
-- **Optional loose end: a fresh-eyes plan review.** Before ExitPlanMode on a security-relevant step, the planner starts a review subagent that sees only the plan and the repo (not the planning conversation) and asks where it is wrong or can be bypassed. Its findings go in the plan. Picked up after the numbered phases, if CLAUDE.md's adversarial pass turns out not to be enough.
 
 ## Process notes
 - At implementation start, copy this plan into the new repo as `docs/plans/agent-hub/plan.md` with a `progress.md`, per your planning rules. Mirror the k3s-cluster parts into `k3s-cluster/docs/plans/`.

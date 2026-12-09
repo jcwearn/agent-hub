@@ -10,7 +10,9 @@ When a plan gates, classifies, refuses or approves anything (a policy rule, a pe
 - A rule that only applies in some cases (one folder, one kind, one prefix) must fail closed outside them. Say what happens to the cases the rule skips.
 - Check every convention the plan relies on (where files live, naming, prefixes) against the whole repo it describes, not one folder or example.
 
-Put the findings in the plan, with how each is handled.
+Then start a fresh review subagent (the general-purpose agent) that sees only the plan text and the repo, not this conversation. Ask it where the plan is wrong, where a gate can be bypassed, and which convention it gets wrong for the repo. It runs in the same session, so it reads the same checkouts and stays read-only in plan mode.
+
+Put the findings from both passes in the plan, with how each is handled.
 
 ## Public repo
 

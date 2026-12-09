@@ -868,6 +868,8 @@ Planned in thread 20 (2026-12-08) as Phase 5, and renumbered to 6 when UI/UX bec
 - **New direct dependency:** `sigs.k8s.io/yaml`, already in go.mod as indirect.
 - Secret cards get their own table, as handoffs did in 4.4.
 
+**Threat model.** The agent writes the ExternalSecret and calls `request_secret`, so every field the check reads (path, namespace, store, keys, the kustomization beside it) is chosen by a possibly adversarial agent. The check must hold for any value of them; a rule that only covers some paths fails closed (approval) outside them. Secrets live under `infrastructure/` as well as `apps/<namespace>/`.
+
 Steps: 6.0–6.4 in agent-hub, one PR each, then K1 in k3s-cluster after the 6.4 release.
 
 #### 6.0 Docs (this section)

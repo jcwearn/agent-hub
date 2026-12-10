@@ -1029,6 +1029,32 @@ Planned in detail on 2026-12-10, with the adversarial pass, a fresh review subag
 - The reconcile loop polls the branch PR of each `created` request (`BranchPR`, about every 60s, configurable).
 - On merge it marks the row and queues "PR #N merged: confirm ExternalSecret <ns>/<name> is SecretSynced with kubectl and report" (naming every ExternalSecret in the file), which starts or resumes the session. If the merged file differs from the one at `checked_commit`, the message says so. A PR closed without merging ends the watch quietly.
 - Acceptance: manager tests with a fake GitHub (merged gives one message; open gives none; closed gives none) and a test that a restart doesn't send the message twice.
+- As built (`internal/secretwatch`, `github.Client.MergedPR`, store `WatchedSecrets` / `NotifySecretSynced`):
+  - **Polling:** every 2 minutes. Cards are grouped by (repo, branch), with one GitHub call per branch, at most 25 branches a tick, newest first.
+  - **What counts as a merge:** only a PR merged **into the default branch**, at or after the card was raised.
+    - An agent can open its PR into, or retarget it to, an `agent/` branch it pushes, and GitHub then calls the PR merged. Agents can never push the default branch, so a merge into it is one only I made.
+    - `MergedPR` lists up to 30 closed PRs from the head into the default branch, so a newer PR doesn't hide the merge.
+  - **The merged file:** read at the merge commit and hashed against the card's digest. The re-check on Created guaranteed the file at `checked_commit` had that digest.
+    - A different hash, or a missing file, adds a "changed" note.
+    - A read error is retried for an hour after the merge, then sent as "could not compare".
+    - Only the card's file is compared. No note means silence, not a claim about the whole PR.
+  - **The message** uses only minted or validated fields (card id, repo, path, PR number, namespace and names). It says Flux applies the merge within its interval, so the agent should wait and check again.
+  - **Once only:** a conditional `created → synced_notified` UPDATE, the message and a `secret_synced` event in one transaction. A second tick or a restart gets `ErrSecretState`.
+  - **Session first:** `Ensure` runs before that transaction, so a session that can't start leaves the card `created` for the next tick.
+  - **Audit:** kind `secret`, actor `agent-hub`, decision `synced_notified`.
+  - **The owner approved a change to the plan:** a PR closed without merging doesn't end the watch. Every card stops being polled 30 days after Created, quietly. That also covers a reopened PR, or a new PR from the same branch.
+  - **Review passes** (adversarial, then a fresh general-purpose review), each with its fix:
+    - a fake merge via an `agent/` base → default branch only;
+    - a decoy or follow-up PR hiding the merge → list closed PRs;
+    - a merge before Created → since the raise;
+    - Flux timing → the message says wait;
+    - GitHub quota → grouping and caps;
+    - a NULL `decided_at` scan → `CreatedAt` only;
+    - `message_id` → kept as the Created answer's.
+  - Residuals:
+    - Two Created cards on one file each get a message.
+    - Other files in the PR are left to PR review.
+    - `Ensure` can evict an idle session, as resume does.
 
 #### K1 Deploy and teach the flow (k3s-cluster; after the 6.4 release)
 - Both image digests, and `BITWARDEN_VAULT_URL` in the deployment env if wanted. No new secrets or RBAC.

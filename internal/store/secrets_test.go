@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func secretCard(threadID int64, id, path, status string) SecretRequest {
@@ -170,5 +171,65 @@ func TestSecretRequestsHaveNoValueColumn(t *testing.T) {
 		VALUES ($1, 'x', 'r', 'b', 'p', 'n', '[]', 'c', 'm', 'mc', 'd', '[]', 'declined', 'pasted value', 'me')`, newThread(t, s).ID)
 	if err == nil {
 		t.Error("a free-text reason was stored")
+	}
+}
+
+func TestSecretSyncedNotified(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	a := newThread(t, s)
+	compose := func(SecretRequest) string { return "x" }
+	raise := func(id, path string) {
+		t.Helper()
+		if _, _, err := s.RaiseSecretRequest(ctx, secretCard(a.ID, id, path, SecretPending)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raise("w1", "apps/a/x.yaml")
+	raise("w2", "apps/b/x.yaml")
+	raise("w3", "apps/c/x.yaml")
+	for _, id := range []string{"w1", "w2"} {
+		if _, _, _, err := s.DecideSecretRequest(ctx, a.ID, id, SecretCreated, "", "head1", "me", compose); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// w2 was decided long ago, out of the window; w3 is still pending.
+	if _, err := s.pool.Exec(ctx, `UPDATE secret_requests SET decided_at = now() - interval '40 days' WHERE request_id = 'w2'`); err != nil {
+		t.Fatal(err)
+	}
+	watched, err := s.WatchedSecrets(ctx, time.Now().AddDate(0, 0, -30))
+	if err != nil || len(watched) != 1 || watched[0].RequestID != "w1" || watched[0].CreatedAt.IsZero() {
+		t.Fatalf("watched = %+v, %v", watched, err)
+	}
+
+	r, msg, events, err := s.NotifySecretSynced(ctx, a.ID, "w1", 12, true, "PR #12 merged", "agent-hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Status != SecretSyncedNotified || msg.Text != "PR #12 merged" || msg.CreatedBy != "agent-hub" || msg.State != MessageQueued {
+		t.Errorf("card %+v, message %+v", r, msg)
+	}
+	if r.MessageID == nil || *r.MessageID == msg.ID {
+		t.Errorf("message_id should stay the Created answer's: %v", r.MessageID)
+	}
+	if len(events) != 2 || events[0].Kind != EventUserMessage || events[1].Kind != EventSecretSynced ||
+		!strings.Contains(string(events[1].Payload), `"prNumber": 12`) || !strings.Contains(string(events[1].Payload), `"changed": true`) {
+		t.Errorf("events = %+v", events)
+	}
+	var pr int
+	if err := s.pool.QueryRow(ctx, `SELECT pr_number FROM secret_requests WHERE request_id = 'w1'`).Scan(&pr); err != nil || pr != 12 {
+		t.Errorf("pr_number = %d, %v", pr, err)
+	}
+	// Once only, and only from created.
+	for _, id := range []string{"w1", "w3"} {
+		if _, _, _, err := s.NotifySecretSynced(ctx, a.ID, id, 12, false, "again", "agent-hub"); !errors.Is(err, ErrSecretState) {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	if _, _, _, err := s.NotifySecretSynced(ctx, a.ID, "nope", 12, false, "x", "agent-hub"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+	if w, _ := s.WatchedSecrets(ctx, time.Now().AddDate(0, 0, -30)); len(w) != 0 {
+		t.Errorf("still watched: %+v", w)
 	}
 }

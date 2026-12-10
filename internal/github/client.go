@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Client is what the github-proxy needs from GitHub: narrowed tokens, the
@@ -203,6 +204,51 @@ func (c *Client) BranchPR(ctx context.Context, repo, branch string) (*PR, error)
 		pr.State = "merged"
 	}
 	return pr, nil
+}
+
+// Merged is a pull request merged into a repo's base branch.
+type Merged struct {
+	Number      int
+	MergeCommit string
+	MergedAt    time.Time
+}
+
+// MergedPR is the most recently merged pull request from branch into base,
+// merged at or after since, or nil if there is none. Only a PR whose base is
+// base counts: an agent can retarget its own PR to a branch it pushes, and
+// GitHub calls that merged too.
+func (c *Client) MergedPR(ctx context.Context, repo, branch, base string, since time.Time) (*Merged, error) {
+	owner, _, ok := strings.Cut(repo, "/")
+	if !ok {
+		return nil, fmt.Errorf("%q is not owner/name", repo)
+	}
+	tok, err := c.Token(ctx, []string{repo}, Read)
+	if err != nil {
+		return nil, err
+	}
+	var pulls []struct {
+		Number         int        `json:"number"`
+		MergedAt       *time.Time `json:"merged_at"`
+		MergeCommitSHA string     `json:"merge_commit_sha"`
+		Base           struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
+	}
+	q := url.Values{"head": {owner + ":" + branch}, "base": {base}, "state": {"closed"},
+		"sort": {"updated"}, "direction": {"desc"}, "per_page": {"30"}}
+	if err := c.App.do(ctx, tok, http.MethodGet, "/repos/"+repo+"/pulls?"+q.Encode(), nil, http.StatusOK, &pulls); err != nil {
+		return nil, err
+	}
+	var out *Merged
+	for _, p := range pulls {
+		if p.Base.Ref != base || p.MergedAt == nil || p.MergedAt.Before(since) {
+			continue
+		}
+		if out == nil || p.MergedAt.After(out.MergedAt) {
+			out = &Merged{Number: p.Number, MergeCommit: p.MergeCommitSHA, MergedAt: *p.MergedAt}
+		}
+	}
+	return out, nil
 }
 
 // escapePath escapes each segment of a slash-separated path or ref.

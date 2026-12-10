@@ -10,7 +10,7 @@
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
 | 4. Claude Code parity | Complete | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance and phone re-check passed 2026-12-08; 0.25.0 deployed (k3s-cluster #1325) |
 | 5. UI/UX | Complete | 2026-12-08 | 5.0–5.6 (#42–#48, 0.31.0) and the polish pass 5.7–5.10 (#49–#53, 0.35.0), deployed via k3s-cluster #1326 and #1327 |
-| 6. Secret handoff | In Progress | 2026-12-09 | 6.0 merged (#55); 6.1 split into 6.1a (GitHub reads) and 6.1b (the check); 6.1a in review |
+| 6. Secret handoff | In Progress | 2026-12-10 | 6.0 (#55) and 6.1a (#63) merged; 6.1b (the check) in review |
 | 7. Audit and notifications | Not Started | — | — |
 | 8. Multi-agent orchestration | Not Started | — | — |
 
@@ -1162,3 +1162,26 @@
     300 files is an error), each with fake-GitHub tests. `RefSHA` now shares their path
     escaping.
   - Next: 6.1b (`internal/secrets`: `Fetch` and `Check`; `sigs.k8s.io/yaml` direct).
+- 2026-12-10: 6.1b (the check), in `internal/secrets`.
+  - `Fetch` reads, through a `Getter` interface that `*github.Client` satisfies:
+    - the comparison with the default branch;
+    - the ExternalSecret and every kustomization candidate above it, at the head commit;
+    - the same file at the merge base;
+    - each changed file under `apps/<ns>/`, at the head commit, when every change is there and there are at most 20.
+
+    A missing head file or a bad path is a `*Refusal`; any other read error is returned
+    as is (fail closed).
+  - `Check` is pure. It returns a `*Refusal` with a message for the agent, or a `Result`
+    (commit, merge base, namespace, ExternalSecret names, and each added key with its store,
+    `own`/`approval` class and reasons). The rules are as in plan.md 6.1b.
+  - The ExternalSecret and kustomization allowlists are a small `field` tree walked by
+    `outside`. The kustomization's own `namespace:` is checked against `metadata.namespace`.
+  - Sanity run over all 40 k3s-cluster files, each as a new file on an otherwise clean branch:
+    - none refused, including both multi-document files and `etcd-s3`;
+    - the own-namespace keys of every `apps/*` file come out own;
+    - every `shared.*`, Cloudflare and `infrastructure/` key needs approval.
+  - Mutation spot-checks: breaking the shared, store-kind, generator, namespace, outside-change,
+    Flux, merge-base, requested-key, ASCII and creationPolicy rules each fails a test.
+  - `sigs.k8s.io/yaml` is now a direct dependency.
+  - Next: 6.2 (`request_secret` end to end), including `SECRETS_REPO`, the commit recorded
+    on the row, and the re-check on Created.

@@ -10,7 +10,7 @@
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
 | 4. Claude Code parity | Complete | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance and phone re-check passed 2026-12-08; 0.25.0 deployed (k3s-cluster #1325) |
 | 5. UI/UX | Complete | 2026-12-08 | 5.0–5.6 (#42–#48, 0.31.0) and the polish pass 5.7–5.10 (#49–#53, 0.35.0), deployed via k3s-cluster #1326 and #1327 |
-| 6. Secret handoff | In Progress | 2026-12-10 | 6.0, 6.1a, 6.1b merged (#55, #63, #67); 6.2 (`request_secret` end to end) in review |
+| 6. Secret handoff | In Progress | 2026-12-10 | 6.0–6.2 merged (#55, #63, #67, #70); 6.3 (SecretCard) in review |
 | 7. Audit and notifications | Not Started | — | — |
 | 8. Multi-agent orchestration | Not Started | — | — |
 
@@ -1202,3 +1202,15 @@
     - agent-host `request_secret` and `controllerSecrets`.
   - Events `secret_request` and `secret_decision` are emitted. The SPA ignores them until 6.3 renders the card.
   - Next: 6.3 (SecretCard), with the fixed decline reasons and descriptions shown as the agent's words.
+- 2026-12-10: 6.3 (SecretCard).
+  - Planned with the adversarial pass and a fresh review (plan.md 6.3, "As built"). The owner approved the small check change: the file's own text is quoted in reasons.
+  - Code:
+    - `SecretCard.tsx`, with no input of any kind;
+    - `transcript.ts` handles `secret_request` and `secret_decision`, and `activity()` counts open cards;
+    - `api.ts` `answerSecret`, `getVaultUrl` and `safeVaultUrl`;
+    - `MessageList` hides a successful request_secret call;
+    - preview states `secret-approval` and `secret`;
+    - `BITWARDEN_VAULT_URL` (main) and `vaultUrl` in `/api/me`;
+    - `quoted` and `fieldName` in `check.go`.
+  - Screenshots: this image has no Chrome. Playwright's Chromium is downloaded to `~/.cache/ms-playwright`, but it can't run without system libraries (libglib and 23 others), and there is no root.
+  - Next: 6.4 (merge watch and `SecretSynced`), comparing the merged file with `checked_commit`.

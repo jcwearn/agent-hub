@@ -166,6 +166,15 @@ func TestThreadAPI(t *testing.T) {
 	}
 }
 
+func TestMe(t *testing.T) {
+	opts := authed
+	opts.VaultURL = "https://vault.example.com"
+	rec := do(t, New(&fakeStore{}, opts, testUI).Handler(), http.MethodGet, "/api/me", "", me)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"user":"me@example.com","vaultUrl":"https://vault.example.com"}` {
+		t.Errorf("me = %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestThreadAPIErrors(t *testing.T) {
 	st := &fakeStore{}
 	h := New(st, authed, testUI).Handler()

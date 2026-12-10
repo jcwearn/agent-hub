@@ -38,6 +38,8 @@ type Options struct {
 	// Chat serves the chat API. Nil when sessions are off: the chat
 	// endpoints then answer 503.
 	Chat *Chat
+	// VaultURL is the Bitwarden web vault secret cards link to (https).
+	VaultURL string
 }
 
 // Server holds the HTTP handlers.

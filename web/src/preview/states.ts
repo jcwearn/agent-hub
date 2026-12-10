@@ -145,6 +145,35 @@ const plan = [
   '- A local run against a flaky test server.',
 ].join('\n')
 
+const secretCard = (status: string, keys: unknown[]): Ev => ({
+  kind: 'secret_request',
+  payload: {
+    id: 1,
+    requestId: 's1',
+    repo: 'example/infra',
+    branch: 'agent/t1-demo-secrets',
+    path: 'apps/demo/externalsecret.yaml',
+    namespace: 'demo',
+    names: ['demo-app'],
+    keys,
+    status,
+  },
+})
+const apiToken = {
+  name: 'demo.demo-app.API_TOKEN',
+  store: 'bitwarden',
+  class: 'own',
+  description: 'The API token from the vendor dashboard, under Settings > API',
+  kind: 'entered',
+}
+const sessionKey = {
+  name: 'demo.demo-app.SESSION_KEY',
+  store: 'bitwarden',
+  class: 'own',
+  description: 'Signs session cookies; any long random string',
+  kind: 'random',
+}
+
 export const states: PreviewState[] = [
   {
     name: 'empty',
@@ -306,6 +335,41 @@ export const states: PreviewState[] = [
           commands: ['kubectl -n app get pods', 'kubectl -n app logs deploy/app --tail=50'],
           expected: 'Every pod Running, and no retry errors in the log.',
         },
+      },
+    ],
+  },
+  {
+    name: 'secret-approval',
+    description: 'A secret card asking you to approve keys before the values are created',
+    title: 'Demo app secrets',
+    events: [
+      ...conversation.slice(0, 7),
+      secretCard('needs_approval', [
+        {
+          name: 'demo.demo-app.DB_PASSWORD',
+          store: 'bitwarden-cloudflare',
+          class: 'approval',
+          reasons: [
+            'read from the Cloudflare project (written by cloudflare-infra)',
+            'already used in "apps/demo/deployment.yaml" on main',
+          ],
+          description: 'The database password the app connects with',
+          kind: 'random',
+        },
+        apiToken,
+      ]),
+    ],
+  },
+  {
+    name: 'secret',
+    description: 'A secret card asking you to create values in Bitwarden',
+    title: 'Demo app secrets',
+    events: [
+      ...conversation.slice(0, 7),
+      secretCard('needs_approval', [apiToken, sessionKey]),
+      {
+        kind: 'secret_decision',
+        payload: { id: 's1', response: 'approve', status: 'pending', by: 'you@example.com' },
       },
     ],
   },

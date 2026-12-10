@@ -3,6 +3,7 @@ import { Bot, ChevronRight, CircleAlert, FileText, LoaderCircle } from 'lucide-r
 import { attachmentUrl, isImage, type Attachment } from '@/lib/api'
 import type { Item } from '@/lib/transcript'
 import { HandoffCard } from './HandoffCard'
+import { SecretCard } from './SecretCard'
 import { PermissionCard } from './PermissionCard'
 import { PlanCard } from './PlanCard'
 import { Prose } from './Prose'
@@ -118,8 +119,14 @@ function Working({ activity, since }: { activity: string; since?: string }) {
 /** The handoff tool's own call is left out: its HandoffCard says it all. */
 const handoffTool = 'mcp__agent-hub__request_user_action'
 
+/** request_secret's call is left out once it raised a card, which says it
+ * all; a refused call stays, so the user sees why no card came. */
+const secretTool = 'mcp__agent-hub__request_secret'
+
 function shown(item: Item): boolean {
-  return !(item.kind === 'tool' && item.name === handoffTool)
+  if (item.kind !== 'tool') return true
+  if (item.name === handoffTool) return false
+  return !(item.name === secretTool && item.result && !item.result.isError)
 }
 
 function key(item: Item): string {
@@ -139,6 +146,7 @@ function key(item: Item): string {
     case 'tool':
     case 'permission':
     case 'handoff':
+    case 'secret':
       return `${item.kind}${item.id}`
   }
 }
@@ -173,6 +181,8 @@ function Entry({ threadId, item }: { threadId: number; item: Item }) {
       }
     case 'handoff':
       return <HandoffCard threadId={threadId} item={item} />
+    case 'secret':
+      return <SecretCard threadId={threadId} item={item} />
     case 'turn':
       return (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">

@@ -66,7 +66,7 @@ func threadID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"user": userFrom(r.Context())})
+	writeJSON(w, http.StatusOK, map[string]string{"user": userFrom(r.Context()), "vaultUrl": s.opts.VaultURL})
 }
 
 func (s *Server) listThreads(w http.ResponseWriter, r *http.Request) {

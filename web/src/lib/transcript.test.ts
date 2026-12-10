@@ -266,6 +266,100 @@ describe('transcript', () => {
     })
   })
 
+  it('builds a secret card from its stored row, and moves it on with each decision', () => {
+    seq = 0
+    const t = fold(
+      ev('secret_request', {
+        id: 41,
+        requestId: 's1',
+        threadId: 1,
+        repo: 'example/infra',
+        branch: 'agent/demo',
+        path: 'apps/demo/externalsecret.yaml',
+        namespace: 'demo',
+        names: ['demo-app', 3],
+        keys: [
+          {
+            name: 'demo.demo-app.A',
+            store: 'bitwarden',
+            class: 'own',
+            description: 'a',
+            kind: 'random',
+          },
+          {
+            name: 'demo.demo-app.B',
+            store: 'bitwarden',
+            class: 'weird',
+            reasons: ['r'],
+            kind: 'x',
+          },
+        ],
+        status: 'needs_approval',
+      }),
+    )
+    expect(t.items).toEqual([
+      {
+        kind: 'secret',
+        id: 's1',
+        repo: 'example/infra',
+        branch: 'agent/demo',
+        path: 'apps/demo/externalsecret.yaml',
+        namespace: 'demo',
+        names: ['demo-app'],
+        keys: [
+          {
+            name: 'demo.demo-app.A',
+            store: 'bitwarden',
+            class: 'own',
+            reasons: [],
+            description: 'a',
+            kind: 'random',
+          },
+          // Unknown class and kind fall toward caution.
+          {
+            name: 'demo.demo-app.B',
+            store: 'bitwarden',
+            class: 'approval',
+            reasons: ['r'],
+            description: '',
+            kind: 'entered',
+          },
+        ],
+        status: 'needs_approval',
+      },
+    ])
+    // secret_decision's id is the request id; the row's numeric id is not.
+    let d = reduce(
+      t,
+      ev('secret_decision', { id: 41, response: 'approve', status: 'pending', by: 'me' }),
+    )
+    expect(d.items[0]).toMatchObject({ status: 'needs_approval' })
+    d = reduce(
+      t,
+      ev('secret_decision', { id: 's1', response: 'approve', status: 'pending', by: 'me' }),
+    )
+    expect(d.items[0]).toMatchObject({ status: 'pending', approvedBy: 'me' })
+    expect(reduce(d, ev('secret_decision', { id: 's1', status: 'bogus' })).items[0]).toMatchObject({
+      status: 'pending',
+    })
+    d = reduce(
+      d,
+      ev('secret_decision', {
+        id: 's1',
+        response: 'declined',
+        status: 'declined',
+        by: 'you',
+        reason: 'not_now',
+      }),
+    )
+    expect(d.items[0]).toMatchObject({
+      status: 'declined',
+      approvedBy: 'me',
+      decidedBy: 'you',
+      reason: 'not_now',
+    })
+  })
+
   it('records what a decision carried, and the mode the session reports', () => {
     seq = 0
     let t = fold(
@@ -466,6 +560,14 @@ describe('activity', () => {
       ev('user_message', { id: 2, text: 'moving on', createdBy: 'u' }),
       started(),
     )
+    expect(activity(t)).toBe('Thinking')
+  })
+
+  it('waits for the user while a secret card raised since their last message is open', () => {
+    seq = 0
+    let t = fold(started(), ev('secret_request', { requestId: 's1', keys: [], status: 'pending' }))
+    expect(activity(t)).toBe('Waiting for you')
+    t = reduce(t, ev('secret_decision', { id: 's1', status: 'created', by: 'me' }))
     expect(activity(t)).toBe('Thinking')
   })
 })

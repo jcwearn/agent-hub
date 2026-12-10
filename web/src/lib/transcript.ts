@@ -54,9 +54,36 @@ export type Item =
       expected: string
       answer?: HandoffAnswer
     }
+  | {
+      kind: 'secret'
+      /** The card's request id (the secret_request payload's requestId). */
+      id: string
+      repo: string
+      branch: string
+      path: string
+      namespace: string
+      names: string[]
+      keys: SecretKey[]
+      /** needs_approval and pending are open; anything else is not. */
+      status: string
+      reason?: string
+      approvedBy?: string
+      decidedBy?: string
+    }
   | { kind: 'notice'; key: string; text: string; error?: boolean }
   /** A resume after a usage limit, pending until the next turn or a cancel. */
   | { kind: 'resume'; key: number; at: string; attempt: number; known: boolean }
+
+/** One Bitwarden name a secret card asks for. */
+export interface SecretKey {
+  name: string
+  store: string
+  class: 'own' | 'approval'
+  reasons: string[]
+  /** The agent's words. */
+  description: string
+  kind: 'entered' | 'random'
+}
 
 export type HandoffResponse = 'done' | 'output' | 'declined'
 
@@ -365,6 +392,53 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
       )
       break
     }
+    case 'secret_request': {
+      const strs = (v: unknown) =>
+        Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+      setItems(t, (items) => [
+        ...items,
+        {
+          kind: 'secret',
+          id: str(p.requestId) ?? '',
+          repo: str(p.repo) ?? '',
+          branch: str(p.branch) ?? '',
+          path: str(p.path) ?? '',
+          namespace: str(p.namespace) ?? '',
+          names: strs(p.names),
+          // Anything unexpected falls toward caution: approval, and no
+          // generated value.
+          keys: (Array.isArray(p.keys) ? p.keys.map(obj) : []).map((k) => ({
+            name: str(k.name) ?? '',
+            store: str(k.store) ?? '',
+            class: k.class === 'own' ? 'own' : 'approval',
+            reasons: strs(k.reasons),
+            description: str(k.description) ?? '',
+            kind: k.kind === 'random' ? 'random' : 'entered',
+          })),
+          status: str(p.status) ?? '',
+        },
+      ])
+      break
+    }
+    case 'secret_decision': {
+      const status = str(p.status)
+      if (status !== 'pending' && status !== 'created' && status !== 'declined') break
+      const by = str(p.by) || undefined
+      setItems(t, (items) =>
+        items.map((it) =>
+          it.kind === 'secret' && it.id === p.id
+            ? {
+                ...it,
+                status,
+                ...(status === 'pending'
+                  ? { approvedBy: by }
+                  : { decidedBy: by, reason: str(p.reason) || undefined }),
+              }
+            : it,
+        ),
+      )
+      break
+    }
     case 'workspace': {
       const list = (v: unknown) => (Array.isArray(v) ? v.map(obj) : [])
       t.workspace = {
@@ -560,6 +634,11 @@ const toolActivity: Record<string, string> = {
   TodoWrite: 'Updating the plan',
 }
 
+/** Whether a secret card in status is waiting for the user. */
+export function secretOpen(status: string): boolean {
+  return status === 'needs_approval' || status === 'pending'
+}
+
 /** What the agent is doing during a turn, for the working row; null when no
  * turn runs. A card waiting on the user comes first: nothing moves until they
  * answer it. */
@@ -573,7 +652,8 @@ export function activity(t: Transcript): string | null {
     items.some(
       (it, i) =>
         (it.kind === 'permission' && !it.decision && !it.expired) ||
-        (it.kind === 'handoff' && !it.answer && i > since),
+        (it.kind === 'handoff' && !it.answer && i > since) ||
+        (it.kind === 'secret' && secretOpen(it.status) && i > since),
     )
   )
     return 'Waiting for you'

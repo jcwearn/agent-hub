@@ -181,6 +181,32 @@ func TestGitHubFromEnv(t *testing.T) {
 	}
 }
 
+func TestVaultURLFromEnv(t *testing.T) {
+	get := func(v string) func(string) string {
+		return func(k string) string {
+			if k == "BITWARDEN_VAULT_URL" {
+				return v
+			}
+			return ""
+		}
+	}
+	for in, want := range map[string]string{
+		"":                                     "https://vault.bitwarden.com",
+		"https://vault.example.com\t":          "https://vault.example.com",
+		"https://vault.example.com/#/sm/org-1": "https://vault.example.com/#/sm/org-1",
+	} {
+		if got, err := vaultURLFromEnv(get(in)); err != nil || got != want {
+			t.Errorf("%q = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"http://vault.example.com", "javascript:alert(1)", "https://u:p@vault.example.com",
+		"vault.example.com", "/vault", "https://vault.example.com/?next=x", "https:opaque"} {
+		if got, err := vaultURLFromEnv(get(bad)); err == nil {
+			t.Errorf("%q accepted as %q", bad, got)
+		}
+	}
+}
+
 func TestSecretsRepoFromEnv(t *testing.T) {
 	get := func(v string) func(string) string {
 		return func(k string) string {

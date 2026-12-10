@@ -1,7 +1,7 @@
 // Named UI states for the preview and its screenshots, each a thread's event
 // log as the controller would replay it. The data is made up: this repo is
 // public, so no real thread is copied here.
-import type { Mode, ThreadRepo } from '@/lib/api'
+import type { Mode, OpenPR, ThreadRepo } from '@/lib/api'
 
 export interface PreviewState {
   name: string
@@ -13,6 +13,8 @@ export interface PreviewState {
   /** Text deltas still streaming after the events. */
   streaming?: string[]
   repos?: ThreadRepo[]
+  /** Open pull requests for the sidebar's To review section. */
+  prs?: OpenPR[]
 }
 
 type Ev = PreviewState['events'][number]
@@ -157,6 +159,30 @@ export const states: PreviewState[] = [
     model: 'claude-opus-5-5',
     events: conversation,
     repos: REPOS,
+    prs: [
+      {
+        number: 42,
+        title: 'Retry transient HTTP failures with backoff',
+        state: 'open',
+        draft: false,
+        url: 'https://github.com/example/app/pull/42',
+        repo: 'example/app',
+        branch: 'agent/feat/retries',
+        threadId: 1,
+        threadTitle: 'HTTP client retries',
+      },
+      {
+        number: 17,
+        title: 'Bump the chart to 2.4.0',
+        state: 'open',
+        draft: false,
+        url: 'https://github.com/example/infra/pull/17',
+        repo: 'example/infra',
+        branch: 'agent/chore/chart',
+        threadId: 2,
+        threadTitle: 'Bump the chart version',
+      },
+    ],
   },
   {
     name: 'working',

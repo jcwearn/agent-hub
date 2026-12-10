@@ -45,6 +45,7 @@ export function installFakeBackend(state: PreviewState) {
           private: false,
         })),
       )
+    if (path === '/api/prs') return json({ prs: state.prs ?? [] })
     if (path === `/api/threads/${THREAD_ID}/repos`) return json({ repos: state.repos ?? [] })
     if (path === `/api/threads/${THREAD_ID}/files`)
       return json(fakeListing(url.searchParams.get('path') ?? ''))

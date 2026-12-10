@@ -251,6 +251,22 @@ export const states: PreviewState[] = [
     ],
   },
   {
+    name: 'usage-limit',
+    description: 'A turn stopped on a usage limit, with the automatic resume pending',
+    title: 'HTTP client retries',
+    events: [
+      ...conversation.slice(0, 11),
+      {
+        kind: 'turn_ended',
+        payload: { id: 1, status: 'failed', failureReason: 'rate_limit_error' },
+      },
+      {
+        kind: 'resume_scheduled',
+        payload: { at: new Date(Date.now() + 47 * 60_000).toISOString(), attempt: 1, known: true },
+      },
+    ],
+  },
+  {
     name: 'permission',
     description: 'A Bash command waiting for permission',
     title: 'HTTP client retries',

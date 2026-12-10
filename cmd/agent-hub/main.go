@@ -32,6 +32,7 @@ import (
 	"github.com/jcwearn/agent-hub/internal/github"
 	"github.com/jcwearn/agent-hub/internal/ratelimit"
 	"github.com/jcwearn/agent-hub/internal/relay"
+	"github.com/jcwearn/agent-hub/internal/resume"
 	"github.com/jcwearn/agent-hub/internal/server"
 	"github.com/jcwearn/agent-hub/internal/sessions"
 	"github.com/jcwearn/agent-hub/internal/store"
@@ -161,6 +162,12 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 		mgr.Run(ctx)
 		return nil
 	})
+	res := &resume.Resumer{Store: st, Sessions: mgr, Agents: rel, Publish: b.PublishEvent, LimitedUntil: proxy.LimitedUntil}
+	rel.OnTurnEnd = res.TurnEnded
+	g.Go(func() error {
+		res.Run(ctx)
+		return nil
+	})
 
 	mux := http.NewServeMux()
 	mux.Handle("/anthropic/", ratelimit.New(anthropicLimit, st, limited).Wrap(http.StripPrefix("/anthropic", proxy)))
@@ -176,7 +183,7 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 		mux.Handle("POST /session/repos", relay.AddRepo(st, gh.Registry))
 		slog.Info("github-proxy on", "bot", cfg.GitBotName)
 	}
-	chat := &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b, Titles: proxy}
+	chat := &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b, Titles: proxy, Resume: res}
 	if gh != nil {
 		chat.Repos, chat.PRs = gh.Registry, gh
 	}

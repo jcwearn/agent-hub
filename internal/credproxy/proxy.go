@@ -56,6 +56,9 @@ type Proxy struct {
 	mu      sync.Mutex
 	token   string
 	modTime time.Time
+	// limitedUntil is when the account's usage limit resets, from the last
+	// 429's headers; zero when they did not say.
+	limitedUntil time.Time
 }
 
 // New reads the token, and fails if it cannot.
@@ -186,7 +189,41 @@ func (p *Proxy) logResponse(resp *http.Response) error {
 	thread := threadOf(r)
 	p.requests.WithLabelValues(thread, strconv.Itoa(resp.StatusCode)).Inc()
 	slog.Info("proxy", "method", r.Method, "path", r.URL.Path, "status", resp.StatusCode, "thread", thread)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		p.noteLimit(resp.Header, time.Now())
+	}
 	return nil
+}
+
+// unifiedReset is the header a subscription's 429 gives its reset time in,
+// as Unix seconds.
+const unifiedReset = "Anthropic-Ratelimit-Unified-Reset"
+
+// noteLimit records when a 429's limit resets: the unified reset time, else
+// Retry-After seconds, else unknown (zero).
+func (p *Proxy) noteLimit(h http.Header, now time.Time) {
+	var until time.Time
+	if v, err := strconv.ParseInt(h.Get(unifiedReset), 10, 64); err == nil && v > 0 {
+		until = time.Unix(v, 0)
+	} else if v, err := strconv.Atoi(h.Get("Retry-After")); err == nil && v >= 0 {
+		until = now.Add(time.Duration(v) * time.Second)
+	}
+	slog.Warn("upstream rate limit", "unified_reset", h.Get(unifiedReset), "unified_status", h.Get("Anthropic-Ratelimit-Unified-Status"),
+		"retry_after", h.Get("Retry-After"), "until", until)
+	p.mu.Lock()
+	p.limitedUntil = until
+	p.mu.Unlock()
+}
+
+// LimitedUntil is when the last 429's limit resets, or zero when it is
+// unknown or already past.
+func (p *Proxy) LimitedUntil() time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.limitedUntil.Before(time.Now()) {
+		return time.Time{}
+	}
+	return p.limitedUntil
 }
 
 func (p *Proxy) upstreamError(w http.ResponseWriter, r *http.Request, err error) {

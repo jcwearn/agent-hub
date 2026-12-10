@@ -83,6 +83,9 @@ type Chat struct {
 	Repos Repos
 	PRs   PRs
 	prs   prCache
+	// Resume, if set, resumes threads after a usage limit; a message, an
+	// interrupt or a stop from the user cancels a pending resume.
+	Resume Resume
 	// Titles, if set, writes a short title for a new thread after the first
 	// sentence has named it.
 	Titles Completer
@@ -117,6 +120,8 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 		"GET /api/threads/{id}/repos/{repo}/diff":          s.files(relay.FilesDiff),
 		"GET /api/threads/{id}/attachments/{attachmentId}": s.attachment,
 		"GET /api/threads/{id}/events":                     s.events,
+		"POST /api/threads/{id}/resume":                    s.resumeNow,
+		"DELETE /api/threads/{id}/resume":                  s.dontResume,
 	}
 	for pattern, h := range routes {
 		mux.HandleFunc(pattern, s.withChat(h))
@@ -199,6 +204,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	if ev != nil {
 		chat.Broker.PublishEvent(*ev)
+		s.cancelResume(r, id)
 		s.autoTitle(r.Context(), id, msg.Text)
 	}
 	if len(repos) > 0 {
@@ -240,6 +246,41 @@ func (s *Server) autoTitle(ctx context.Context, id int64, text string) {
 	if chat.Titles != nil {
 		go s.modelTitle(context.WithoutCancel(ctx), id, title, text)
 	}
+}
+
+// Resume cancels or runs a thread's pending resume.
+type Resume interface {
+	Cancel(ctx context.Context, threadID int64, by string) error
+	ResumeNow(ctx context.Context, threadID int64) error
+}
+
+// cancelResume drops a pending resume because the user acted on the thread.
+func (s *Server) cancelResume(r *http.Request, id int64) {
+	if res := s.opts.Chat.Resume; res != nil {
+		if err := res.Cancel(r.Context(), id, userFrom(r.Context())); err != nil {
+			slog.Warn("cancel resume", "thread", id, "err", err)
+		}
+	}
+}
+
+// resumeNow runs the thread's pending resume at once.
+func (s *Server) resumeNow(w http.ResponseWriter, r *http.Request) {
+	res := s.opts.Chat.Resume
+	if res == nil {
+		writeError(w, http.StatusNotFound, "no resume is pending")
+		return
+	}
+	if err := res.ResumeNow(r.Context(), s.chatID(r)); err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// dontResume cancels the thread's pending resume.
+func (s *Server) dontResume(w http.ResponseWriter, r *http.Request) {
+	s.cancelResume(r, s.chatID(r))
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // Completer sends one prompt to a model and returns its reply.
@@ -340,6 +381,7 @@ func (s *Server) deliver(w http.ResponseWriter, r *http.Request, msg store.Messa
 }
 
 func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
+	s.cancelResume(r, s.chatID(r))
 	if err := s.opts.Chat.Agents.Interrupt(r.Context(), s.chatID(r)); err != nil {
 		writeAgentError(w, r, err)
 		return
@@ -436,6 +478,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
+	s.cancelResume(r, s.chatID(r))
 	if err := s.opts.Chat.Sessions.Stop(r.Context(), s.chatID(r), userFrom(r.Context())); err != nil {
 		slog.Error("stop session", "thread", s.chatID(r), "err", err)
 		writeError(w, http.StatusInternalServerError, "could not stop the session")

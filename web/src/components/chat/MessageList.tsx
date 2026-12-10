@@ -7,6 +7,7 @@ import { PermissionCard } from './PermissionCard'
 import { PlanCard } from './PlanCard'
 import { Prose } from './Prose'
 import { QuestionCard } from './QuestionCard'
+import { ResumeNotice } from './ResumeNotice'
 import { elapsed, group, summary, type ToolItem } from './steps'
 import { ToolCard } from './ToolCard'
 
@@ -130,6 +131,8 @@ function key(item: Item): string {
       return `${item.kind}${item.key}`
     case 'session':
       return `s${item.key}`
+    case 'resume':
+      return `r${item.key}`
     case 'turn':
     case 'turn_end':
       return `${item.kind}${item.id}`
@@ -182,9 +185,13 @@ function Entry({ threadId, item }: { threadId: number; item: Item }) {
         <Notice error={item.status === 'failed'}>
           {item.status === 'interrupted'
             ? 'Interrupted.'
-            : `The turn failed${item.reason ? `: ${item.reason}` : '.'}`}
+            : item.reason === 'rate_limit_error'
+              ? 'Usage limit reached.'
+              : `The turn failed${item.reason ? `: ${item.reason}` : '.'}`}
         </Notice>
       )
+    case 'resume':
+      return <ResumeNotice threadId={threadId} item={item} />
     case 'session':
       return (
         <Notice error={item.state === 'crashed'}>

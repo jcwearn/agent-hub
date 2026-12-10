@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestComplete(t *testing.T) {
@@ -43,4 +45,42 @@ func TestCompleteError(t *testing.T) {
 func toJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+func TestLimitedUntil(t *testing.T) {
+	r := newRig(t, nil)
+	p := r.proxy
+	now := time.Now()
+	reset := now.Add(2 * time.Hour).Truncate(time.Second)
+
+	p.noteLimit(http.Header{"Anthropic-Ratelimit-Unified-Reset": {strconv.FormatInt(reset.Unix(), 10)}, "Retry-After": {"5"}}, now)
+	if got := p.LimitedUntil(); !got.Equal(reset) {
+		t.Errorf("unified reset: %v, want %v", got, reset)
+	}
+	p.noteLimit(http.Header{"Retry-After": {"600"}}, now)
+	if got := p.LimitedUntil(); !got.Equal(now.Add(10 * time.Minute)) {
+		t.Errorf("retry-after: %v", got)
+	}
+	p.noteLimit(http.Header{}, now)
+	if got := p.LimitedUntil(); !got.IsZero() {
+		t.Errorf("no header: %v", got)
+	}
+	p.noteLimit(http.Header{"Retry-After": {"0"}}, now.Add(-time.Minute))
+	if got := p.LimitedUntil(); !got.IsZero() {
+		t.Errorf("past: %v", got)
+	}
+}
+
+func TestA429IsNoted(t *testing.T) {
+	reset := time.Now().Add(time.Hour).Truncate(time.Second)
+	r := newRig(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Anthropic-Ratelimit-Unified-Reset", strconv.FormatInt(reset.Unix(), 10))
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	if res := r.do(t, http.MethodPost, "/anthropic/v1/messages", sessionToken, nil); res.code != http.StatusTooManyRequests {
+		t.Fatalf("code = %d", res.code)
+	}
+	if got := r.proxy.LimitedUntil(); !got.Equal(reset) {
+		t.Errorf("LimitedUntil = %v, want %v", got, reset)
+	}
 }

@@ -55,6 +55,8 @@ export type Item =
       answer?: HandoffAnswer
     }
   | { kind: 'notice'; key: string; text: string; error?: boolean }
+  /** A resume after a usage limit, pending until the next turn or a cancel. */
+  | { kind: 'resume'; key: number; at: string; attempt: number; known: boolean }
 
 export type HandoffResponse = 'done' | 'output' | 'declined'
 
@@ -179,6 +181,13 @@ function setItems(t: Transcript, fn: (items: Item[]) => Item[]): void {
   t.items = fn(t.items)
 }
 
+/** Removes a pending resume's notice. */
+function dropResume(t: Transcript) {
+  if (t.items.some((i) => i.kind === 'resume')) {
+    setItems(t, (items) => items.filter((i) => i.kind !== 'resume'))
+  }
+}
+
 function updateUser(t: Transcript, id: number, change: Partial<Extract<Item, { kind: 'user' }>>) {
   setItems(t, (items) =>
     items.map((it) => (it.kind === 'user' && it.id === id ? { ...it, ...change } : it)),
@@ -230,11 +239,40 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
       updateUser(t, num(p.id) ?? 0, { state: 'failed', reason: str(p.reason) })
       break
     case 'turn_started':
+      dropResume(t)
       t.turnId = num(p.id) ?? null
       t.turnStartedAt = e.createdAt
       if (p.startedBy === 'agent') {
         setItems(t, (items) => [...items, { kind: 'turn', id: num(p.id) ?? 0, startedBy: 'agent' }])
       }
+      break
+    case 'resume_scheduled':
+      dropResume(t)
+      setItems(t, (items) => [
+        ...items,
+        {
+          kind: 'resume',
+          key: e.seq,
+          at: str(p.at) ?? '',
+          attempt: num(p.attempt) ?? 1,
+          known: p.known === true,
+        },
+      ])
+      break
+    case 'resume_cancelled':
+      dropResume(t)
+      break
+    case 'resume_gave_up':
+      dropResume(t)
+      setItems(t, (items) => [
+        ...items,
+        {
+          kind: 'notice',
+          key: `n${e.seq}`,
+          text: `Stopped resuming after ${num(p.attempts) ?? 0} usage limits in a row. Send a message to carry on.`,
+          error: true,
+        },
+      ])
       break
     case 'turn_ended':
       t.turnId = null

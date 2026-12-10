@@ -5,6 +5,7 @@ import {
   interrupt,
   listThreads,
   renameThread,
+  safeVaultUrl,
   sendMessage,
   setModel,
   stopSession,
@@ -26,6 +27,21 @@ afterEach(() => {
 })
 
 describe('api', () => {
+  it('links secret cards only to an https vault', () => {
+    expect(safeVaultUrl('https://vault.example.com/#/sm/x')).toBe(
+      'https://vault.example.com/#/sm/x',
+    )
+    for (const bad of [
+      'http://vault.example.com',
+      'javascript:alert(1)',
+      'vault',
+      '',
+      7,
+      undefined,
+    ])
+      expect(safeVaultUrl(bad)).toBe('https://vault.bitwarden.com')
+  })
+
   it('lists threads', async () => {
     respond(200, '{"threads":[{"id":1,"title":"a"}]}')
     expect(await listThreads()).toEqual([{ id: 1, title: 'a' }])

@@ -76,6 +76,7 @@ const (
 
 var (
 	pathRe      = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	identRe     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,39}$`)
 	keyRe       = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2}$`)
 	labelRe     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 	subdomainRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
@@ -193,6 +194,29 @@ var externalSecretFields = object(map[string]*field{
 })
 
 // outside lists the places v goes beyond f, as dotted paths.
+// maxQuoted is the longest a quoted piece of the file may be in a reason.
+const maxQuoted = 80
+
+// quoted is a key or value from the file, as it goes into a reason: quoted
+// and escaped to ASCII, so it cannot pass for the check's own words, and
+// cut to maxQuoted.
+func quoted(v any) string {
+	q := strconv.QuoteToASCII(fmt.Sprint(v))
+	if len(q) > maxQuoted {
+		q = q[:maxQuoted-4] + `..."`
+	}
+	return q
+}
+
+// fieldName is a key from the file, as it goes into a reason: bare if it is
+// a short identifier, as every Kubernetes field is, else quoted.
+func fieldName(k string) string {
+	if identRe.MatchString(k) {
+		return k
+	}
+	return quoted(k)
+}
+
 func outside(v any, f *field, at string, out *[]string) {
 	if f == nil {
 		return
@@ -200,7 +224,7 @@ func outside(v any, f *field, at string, out *[]string) {
 	switch {
 	case f.value != "":
 		if s, ok := v.(string); !ok || s != f.value {
-			*out = append(*out, fmt.Sprintf("%s: %v", at, v))
+			*out = append(*out, at+": "+quoted(v))
 		}
 	case f.elem != nil:
 		l, ok := v.([]any)
@@ -221,7 +245,7 @@ func outside(v any, f *field, at string, out *[]string) {
 			sub := strings.TrimPrefix(at+"."+k, ".")
 			next, ok := f.fields[k]
 			if !ok {
-				*out = append(*out, sub)
+				*out = append(*out, strings.TrimPrefix(at+"."+fieldName(k), "."))
 				continue
 			}
 			outside(m[k], next, sub, out)
@@ -382,7 +406,7 @@ func kustomizations(p string, files map[string][]byte) (namespace string, reason
 		k := docs[0]
 		for _, f := range sortedKeys(k) {
 			if !kustomizationFields[f] {
-				reasons = append(reasons, fmt.Sprintf("%s uses %s, which can rewrite the ExternalSecret", kp, f))
+				reasons = append(reasons, fmt.Sprintf("%s uses %s, which can rewrite the ExternalSecret", kp, fieldName(f)))
 			}
 		}
 		if kind, _ := str(k["kind"]); kind != "Kustomization" {
@@ -396,7 +420,7 @@ func kustomizations(p string, files map[string][]byte) (namespace string, reason
 			for _, r := range l {
 				s, ok := str(r)
 				if !ok || !resourceRe.MatchString(s) || slices.Contains(strings.Split(s, "/"), "..") {
-					reasons = append(reasons, fmt.Sprintf("%s pulls in %v, from outside its directory", kp, r))
+					reasons = append(reasons, fmt.Sprintf("%s pulls in %s, from outside its directory", kp, quoted(r)))
 				}
 			}
 		}

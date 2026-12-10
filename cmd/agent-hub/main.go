@@ -114,6 +114,9 @@ func runController(ctx context.Context) error {
 	}
 
 	opts := authFromEnv(os.Getenv)
+	if opts.VaultURL, err = vaultURLFromEnv(os.Getenv); err != nil {
+		return err
+	}
 	if sessionsOn {
 		chat, sessionHandler, err := startSessions(ctx, g, sessCfg, st, reg, gh)
 		if err != nil {
@@ -207,6 +210,18 @@ func secretsRepoFromEnv(getenv func(string) string) (string, error) {
 		return "", fmt.Errorf("SECRETS_REPO must be owner/name, not %q", repo)
 	}
 	return repo, nil
+}
+
+// vaultURLFromEnv reads the Bitwarden web vault secret cards link to. It
+// must be an https URL; a path and a fragment are allowed, since the web
+// vault routes by fragment.
+func vaultURLFromEnv(getenv func(string) string) (string, error) {
+	v := envOrFrom(getenv, "BITWARDEN_VAULT_URL", "https://vault.bitwarden.com")
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Opaque != "" {
+		return "", fmt.Errorf("BITWARDEN_VAULT_URL must be an https URL with no user or query, not %q", v)
+	}
+	return v, nil
 }
 
 // limitsFromEnv reads each session's limits on the two proxies. Rates are

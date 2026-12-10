@@ -69,6 +69,29 @@ export async function getMe(): Promise<string> {
   return (await request<{ user: string }>('GET', '/api/me')).user
 }
 
+export const defaultVaultUrl = 'https://vault.bitwarden.com'
+
+/** v if it is an https URL, else the default Bitwarden web vault. */
+export function safeVaultUrl(v: unknown): string {
+  try {
+    if (typeof v === 'string' && new URL(v).protocol === 'https:') return v
+  } catch {
+    // Not a URL.
+  }
+  return defaultVaultUrl
+}
+
+let vaultUrl: Promise<string> | undefined
+
+/** The Bitwarden web vault secret cards link to, read once from /api/me. */
+export function getVaultUrl(): Promise<string> {
+  vaultUrl ??= request<{ vaultUrl?: unknown }>('GET', '/api/me').then(
+    (me) => safeVaultUrl(me.vaultUrl),
+    () => defaultVaultUrl,
+  )
+  return vaultUrl
+}
+
 export async function listThreads(): Promise<Thread[]> {
   return (await request<{ threads: Thread[] }>('GET', '/api/threads')).threads
 }
@@ -237,6 +260,19 @@ export function answerHandoff(
   body: HandoffBody,
 ): Promise<void> {
   return command('POST', `/api/threads/${threadId}/handoffs/${encodeURIComponent(requestId)}`, body)
+}
+
+export type SecretReason = 'wrong_keys' | 'not_now' | 'use_handoff' | 'other'
+
+/** An answer to a secret card. There is no free text: nothing typed here
+ * could carry a secret value. */
+export type SecretBody =
+  { response: 'approve' } | { response: 'created' } | { response: 'declined'; reason: SecretReason }
+
+/** Answers a secret card. Approve moves it on to the secret stage; created
+ * and declined reach the agent as a message. */
+export function answerSecret(threadId: number, requestId: string, body: SecretBody): Promise<void> {
+  return command('POST', `/api/threads/${threadId}/secrets/${encodeURIComponent(requestId)}`, body)
 }
 
 export function stopSession(threadId: number): Promise<void> {

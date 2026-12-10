@@ -28,6 +28,18 @@ describe('MessageList', () => {
     expect(screen.queryByText(/request_user_action/)).toBeNull()
     expect(screen.getByRole('region', { name: 'Handoff: Apply the CRD' })).toBeTruthy()
   })
+
+  it("hides request_secret's call once it raised a card, but not a refusal", () => {
+    const call = (id: string, isError: boolean): Item => ({
+      kind: 'tool',
+      id,
+      name: 'mcp__agent-hub__request_secret',
+      input: {},
+      result: { text: isError ? 'refused: not your branch' : 'Secret card s1', isError },
+    })
+    render(<MessageList threadId={1} items={[call('t1', false), call('t2', true)]} streaming="" />)
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+  })
 })
 
 const tool = (id: string, result?: { text: string; isError: boolean }): Item => ({

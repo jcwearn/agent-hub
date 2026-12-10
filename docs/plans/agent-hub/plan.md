@@ -1004,6 +1004,26 @@ Planned in detail on 2026-12-10, with the adversarial pass, a fresh review subag
 - Secret stage: the repo, branch and path; each Bitwarden name with a copy button and its description; for `random` keys, `openssl rand -hex 32 | tr -d '\n' | pbcopy`. A vault link from an optional `BITWARDEN_VAULT_URL` (default `https://vault.bitwarden.com`). **Created** and **Declined**, the latter with a choice of reasons (wrong keys, not now, use a handoff, other) and no text box. No input field anywhere. Each description is shown as the agent's words.
 - `transcript.ts` handles the `secret_request` and decision events. It follows the Phase 5 look: amber while it needs me, folded once decided.
 - Acceptance: RTL tests for both stages' POST bodies, a check that the card has no value input, a usable layout at 390px, and a preview state with screenshots.
+- As built:
+  - The vault link comes from `BITWARDEN_VAULT_URL`, read at startup. It must be https, with no user and no query; a path and a fragment are allowed, because the web vault routes by fragment. `GET /api/me` returns it as `vaultUrl`, and the SPA uses it only if it is https.
+  - **Agent text is never shown as the server's words.**
+    - Repo, branch, path, names, key names, reasons and error text show any character outside printable ASCII as an escape. A git branch can hold bidi or homoglyph characters.
+    - Reasons are cut to 200 characters and shown in monospace.
+    - Descriptions read "The agent says: “…”", inside `<bdi>`, with control and format characters escaped.
+  - **The check quotes the file's own text.** `internal/secrets/check.go` puts YAML values, and keys that are not short identifiers, into reasons as `QuoteToASCII`, cut to 80 characters. That covers unknown ExternalSecret fields, kustomization fields and resources. Before, YAML escapes could put bidi characters or newlines into a reason.
+  - **The generate command is shown only for an own-class random key.** `kind` is the agent's choice, and the re-check doesn't compare it. A key that needed approval and is marked random gets a warning that it may already hold a live credential, and no command.
+  - Each key shows its store. The card says to use only its buttons and link, and never to paste a value into the chat.
+  - The request_secret tool call is hidden once it raised a card. A refused call stays visible.
+  - **Review passes** (adversarial, then a fresh general-purpose review):
+    - after Approve, the buttons stayed disabled (fixed: `sending` resets on success);
+    - random over a live credential (command only for own keys);
+    - unquoted YAML text in reasons (quoted on the server, escaped in the SPA);
+    - the store wasn't shown (shown now);
+    - the two events use different `id`s (`requestId` vs the request id; tests pin both);
+    - fragments in the vault URL (allowed).
+  - Residuals:
+    - The Composer and the handoff output box are free text by design.
+    - If `deliver` fails after the commit, the card folds; the user bubble shows "Not delivered", as with handoffs.
 
 #### 6.4 Merge watch and `SecretSynced` (controller)
 - The reconcile loop polls the branch PR of each `created` request (`BranchPR`, about every 60s, configurable).

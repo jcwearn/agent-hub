@@ -34,7 +34,8 @@ export function installFakeBackend(state: PreviewState) {
     const url = new URL(typeof input === 'string' ? input : input.toString(), location.href)
     const method = init?.method ?? 'GET'
     const path = url.pathname
-    if (path === '/api/me') return json({ user: 'you@example.com' })
+    if (path === '/api/me')
+      return json({ user: 'you@example.com', vaultUrl: 'https://vault.example.com' })
     if (path === '/api/threads')
       return json(method === 'GET' ? { threads: [thread, ...others] } : thread)
     if (path === '/api/repos')

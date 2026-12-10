@@ -176,7 +176,7 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 		mux.Handle("POST /session/repos", relay.AddRepo(st, gh.Registry))
 		slog.Info("github-proxy on", "bot", cfg.GitBotName)
 	}
-	chat := &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b}
+	chat := &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b, Titles: proxy}
 	if gh != nil {
 		chat.Repos, chat.PRs = gh.Registry, gh
 	}

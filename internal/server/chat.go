@@ -30,6 +30,7 @@ type ChatStore interface {
 	Attachment(ctx context.Context, threadID, id int64) (store.Attachment, error)
 	MarkMessageFailed(ctx context.Context, threadID, id int64, reason string) (*store.Event, error)
 	SetTitleIfDefault(ctx context.Context, threadID int64, title string) (store.Event, error)
+	SetTitleIf(ctx context.Context, threadID int64, want, title string) (store.Event, error)
 	SetThreadModel(ctx context.Context, id int64, model string) (store.Thread, error)
 	SetThreadMode(ctx context.Context, id int64, mode string) (store.Thread, error)
 	EventsAfter(ctx context.Context, threadID, after int64, limit int) ([]store.Event, error)
@@ -81,6 +82,9 @@ type Chat struct {
 	Repos Repos
 	PRs   PRs
 	prs   prCache
+	// Titles, if set, writes a short title for a new thread after the first
+	// sentence has named it.
+	Titles Completer
 	// PingEvery is how often an idle event stream gets a comment line, to
 	// keep proxies from closing it. Zero means 20 seconds.
 	PingEvery time.Duration
@@ -227,6 +231,53 @@ func (s *Server) autoTitle(ctx context.Context, id int64, text string) {
 		chat.Broker.PublishEvent(ev)
 	case !errors.Is(err, store.ErrNotFound):
 		slog.Warn("auto title", "thread", id, "err", err)
+		return
+	default:
+		return
+	}
+	if chat.Titles != nil {
+		go s.modelTitle(context.WithoutCancel(ctx), id, title, text)
+	}
+}
+
+// Completer sends one prompt to a model and returns its reply.
+type Completer interface {
+	Complete(ctx context.Context, model, system, prompt string, maxTokens int) (string, error)
+}
+
+const (
+	titleModel   = "claude-haiku-5-5"
+	titleTimeout = 15 * time.Second
+	// titlePrompt caps how much of the first message the model reads.
+	titlePrompt = 4000
+	titleSystem = "Write a title of 3 to 7 words for the conversation that starts with the user's message. " +
+		"Say what the task is, not how it is asked. Reply with only the title: no quotes, no full stop."
+)
+
+// modelTitle replaces the first-sentence title with one a model writes, if
+// the thread still has the first-sentence title. A failure keeps it.
+func (s *Server) modelTitle(ctx context.Context, id int64, instant, text string) {
+	ctx, cancel := context.WithTimeout(ctx, titleTimeout)
+	defer cancel()
+	chat := s.opts.Chat
+	if r := []rune(text); len(r) > titlePrompt {
+		text = string(r[:titlePrompt])
+	}
+	reply, err := chat.Titles.Complete(ctx, titleModel, titleSystem, text, 40)
+	if err != nil {
+		slog.Warn("model title", "thread", id, "err", err)
+		return
+	}
+	title := store.CleanTitle(reply)
+	if title == "" || title == instant {
+		return
+	}
+	ev, err := chat.Store.SetTitleIf(ctx, id, instant, title)
+	switch {
+	case err == nil:
+		chat.Broker.PublishEvent(ev)
+	case !errors.Is(err, store.ErrNotFound):
+		slog.Warn("model title", "thread", id, "err", err)
 	}
 }
 

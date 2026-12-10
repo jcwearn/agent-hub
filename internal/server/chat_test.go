@@ -989,3 +989,86 @@ func TestFirstMessageTitlesThread(t *testing.T) {
 		t.Errorf("%d thread_title events, want 1", n)
 	}
 }
+
+// fakeCompleter answers each prompt with reply once release is closed.
+type fakeCompleter struct {
+	reply   string
+	err     error
+	release chan struct{}
+	asked   chan string
+}
+
+func (f *fakeCompleter) Complete(ctx context.Context, _, _, prompt string, _ int) (string, error) {
+	f.asked <- prompt
+	select {
+	case <-f.release:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	return f.reply, f.err
+}
+
+func TestModelTitleReplacesFirstSentence(t *testing.T) {
+	r := newChatRig(t)
+	th, err := r.st.CreateThread(t.Context(), "", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.thread = th
+	f := &fakeCompleter{reply: `"Flaky login test."`, release: make(chan struct{}), asked: make(chan string, 1)}
+	close(f.release)
+	r.chat.Titles = f
+	live := r.subscribe(t, "")
+
+	r.send(t, "44444444-4444-4444-8444-444444444444", "the login test is flaky. Please look into it and fix it.")
+	live.expect(t, store.EventUserMessage, "thread_title")
+	ev := live.expect(t, "thread_title")[0].stored()
+	var p struct{ Title string }
+	if err := json.Unmarshal(ev.Payload, &p); err != nil || p.Title != "Flaky login test" {
+		t.Fatalf("model thread_title = %s (%v)", ev.Payload, err)
+	}
+	if got := <-f.asked; !strings.Contains(got, "Please look into it") {
+		t.Errorf("prompt = %q, want the whole message", got)
+	}
+}
+
+func TestModelTitleKeepsARename(t *testing.T) {
+	r := newChatRig(t)
+	th, err := r.st.CreateThread(t.Context(), "", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.thread = th
+	f := &fakeCompleter{reply: "Model title", release: make(chan struct{}), asked: make(chan string, 1)}
+	r.chat.Titles = f
+
+	r.send(t, "55555555-5555-4555-8555-555555555555", "the login test is flaky")
+	<-f.asked
+	if _, err := r.st.RenameThread(t.Context(), th.ID, "Mine"); err != nil {
+		t.Fatal(err)
+	}
+	close(f.release)
+	time.Sleep(200 * time.Millisecond)
+	if got, _ := r.st.Thread(t.Context(), th.ID); got.Title != "Mine" {
+		t.Errorf("title = %q, want the rename kept", got.Title)
+	}
+}
+
+func TestModelTitleFailureKeepsFirstSentence(t *testing.T) {
+	r := newChatRig(t)
+	th, err := r.st.CreateThread(t.Context(), "", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.thread = th
+	f := &fakeCompleter{err: errors.New("overloaded"), release: make(chan struct{}), asked: make(chan string, 1)}
+	close(f.release)
+	r.chat.Titles = f
+
+	r.send(t, "66666666-6666-4666-8666-666666666666", "the login test is flaky")
+	<-f.asked
+	time.Sleep(200 * time.Millisecond)
+	if got, _ := r.st.Thread(t.Context(), th.ID); got.Title != "The login test is flaky" {
+		t.Errorf("title = %q", got.Title)
+	}
+}

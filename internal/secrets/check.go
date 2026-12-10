@@ -2,11 +2,14 @@ package secrets
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -43,8 +46,13 @@ type Key struct {
 
 // Result is a request the check accepts.
 type Result struct {
-	Commit    string `json:"commit"`
-	MergeBase string `json:"merge_base"`
+	// Repo is the repo's full name, set by Checker.
+	Repo       string `json:"repo,omitempty"`
+	Commit     string `json:"commit"`
+	MergeBase  string `json:"merge_base"`
+	MainCommit string `json:"main_commit"`
+	// Digest is the sha256 of the ExternalSecret file, in hex.
+	Digest    string `json:"digest"`
 	Namespace string `json:"namespace"`
 	// Names are the ExternalSecrets in the file.
 	Names []string `json:"names"`
@@ -59,6 +67,8 @@ func (r Result) Approval() bool {
 const (
 	maxFile  = 64 << 10
 	maxDepth = 8
+	// maxReasons is how many reasons a key lists before "and N more".
+	maxReasons = 10
 
 	storeMain       = "bitwarden"
 	storeCloudflare = "bitwarden-cloudflare"
@@ -484,7 +494,8 @@ func Check(req Request, f Files) (Result, error) {
 		}
 	}
 
-	res := Result{Commit: f.Commit, MergeBase: f.MergeBase, Namespace: ns}
+	sum := sha256.Sum256(f.ExternalSecret)
+	res := Result{Commit: f.Commit, MergeBase: f.MergeBase, MainCommit: f.MainCommit, Digest: hex.EncodeToString(sum[:]), Namespace: ns}
 	base := baseItems(req.Path, f.Base, ns)
 	var added []item
 	seen := map[item]bool{}
@@ -508,6 +519,12 @@ func Check(req Request, f Files) (Result, error) {
 	}
 
 	branchReasons := locationReasons(req.Path, ns, f)
+	inUse := map[string][]string{}
+	if len(branchReasons) == 0 {
+		var scanReasons []string
+		inUse, scanReasons = mainReasons(ns, added, f)
+		branchReasons = scanReasons
+	}
 	for _, it := range added {
 		k := Key{Name: it.key, Store: it.store}
 		if it.store == storeCloudflare {
@@ -520,8 +537,14 @@ func Check(req Request, f Files) (Result, error) {
 		case prefix != ns:
 			k.Reasons = append(k.Reasons, fmt.Sprintf("belongs to namespace %s", prefix))
 		}
+		for _, p := range inUse[it.key] {
+			k.Reasons = append(k.Reasons, "already used in "+strconv.QuoteToASCII(p)+" on main")
+		}
 		k.Reasons = append(k.Reasons, branchReasons...)
 		k.Reasons = append(k.Reasons, fileReasons...)
+		if len(k.Reasons) > maxReasons {
+			k.Reasons = append(k.Reasons[:maxReasons:maxReasons], fmt.Sprintf("and %d more", len(k.Reasons)-maxReasons))
+		}
 		k.Class = Own
 		if len(k.Reasons) > 0 {
 			k.Class = Approval
@@ -583,7 +606,7 @@ func locationReasons(p, ns string, f Files) []string {
 	for _, c := range f.Changed {
 		for _, cp := range []string{c.Path, c.PreviousPath} {
 			if cp != "" && !strings.HasPrefix(cp, dir) {
-				out = append(out, "the branch also changes "+cp)
+				out = append(out, "the branch also changes "+strconv.QuoteToASCII(cp))
 			}
 		}
 	}
@@ -595,16 +618,89 @@ func locationReasons(p, ns string, f Files) []string {
 			continue
 		}
 		if slices.Contains(kustomizationNames, path.Base(c.Path)) && path.Dir(c.Path)+"/" != dir {
-			out = append(out, "the branch also changes "+c.Path+", a nested kustomization")
+			out = append(out, "the branch also changes "+strconv.QuoteToASCII(c.Path)+", a nested kustomization")
 			continue
 		}
 		b, ok := f.ChangedContent[c.Path]
 		switch {
 		case !ok:
-			out = append(out, "the branch also changes "+c.Path+", which was not read")
+			out = append(out, "the branch also changes "+strconv.QuoteToASCII(c.Path)+", which was not read")
 		case bytes.Contains(b, []byte("fluxcd.io")):
-			out = append(out, "the branch also changes "+c.Path+", which mentions fluxcd.io")
+			out = append(out, "the branch also changes "+strconv.QuoteToASCII(c.Path)+", which mentions fluxcd.io")
 		}
 	}
 	return out
+}
+
+// mainReasons scans the files under apps/<ns>/ on the default branch. It
+// returns, for each added key, the files that already use it, and the
+// reasons every key needs approval: files that could not be scanned, and
+// ExternalSecrets there that read keys without naming them.
+func mainReasons(ns string, added []item, f Files) (inUse map[string][]string, reasons []string) {
+	if !f.MainScanned {
+		return nil, []string{fmt.Sprintf("apps/%s/ on main was not checked for keys already in use", ns)}
+	}
+	if n := len(f.Unread); n > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d files in apps/%s/ on main could not be checked for keys already in use", n, ns))
+	}
+	paths := make([]string, 0, len(f.MainFiles))
+	for mp := range f.MainFiles {
+		paths = append(paths, mp)
+	}
+	slices.Sort(paths)
+	inUse = map[string][]string{}
+	for _, mp := range paths {
+		b := f.MainFiles[mp]
+		lower := bytes.ToLower(b)
+		for _, it := range added {
+			if containsToken(lower, []byte(strings.ToLower(it.key))) && !slices.Contains(inUse[it.key], mp) {
+				inUse[it.key] = append(inUse[it.key], mp)
+			}
+		}
+		if bytes.Contains(b, []byte("external-secrets.io")) && !namesAllKeys(mp, b) {
+			reasons = append(reasons, strconv.QuoteToASCII(mp)+" on main reads keys the check cannot see")
+		}
+	}
+	return inUse, reasons
+}
+
+// isKeyByte reports whether c can be part of a Bitwarden name.
+func isKeyByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-'
+}
+
+// containsToken reports whether key occurs in b with no key character
+// either side of it, so demo.app.TOKEN does not match demo.app.TOKEN_2.
+func containsToken(b, key []byte) bool {
+	for i := 0; ; {
+		j := bytes.Index(b[i:], key)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(key)
+		if (start == 0 || !isKeyByte(b[start-1])) && (end == len(b) || !isKeyByte(b[end])) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+// namesAllKeys reports whether every external-secrets.io document in a
+// file on the default branch passes the check's parse, so each key it reads
+// is named in it. Other documents are ignored.
+func namesAllKeys(p string, b []byte) bool {
+	docs, err := documents(p, b)
+	if err != nil {
+		return false
+	}
+	for i, d := range docs {
+		api, _ := str(d["apiVersion"])
+		if !strings.HasPrefix(api, "external-secrets.io/") {
+			continue
+		}
+		if _, err := parseExternalSecret(p, i, d); err != nil {
+			return false
+		}
+	}
+	return true
 }

@@ -180,3 +180,25 @@ func TestGitHubFromEnv(t *testing.T) {
 		})
 	}
 }
+
+func TestSecretsRepoFromEnv(t *testing.T) {
+	get := func(v string) func(string) string {
+		return func(k string) string {
+			if k == "SECRETS_REPO" {
+				return v
+			}
+			return ""
+		}
+	}
+	if repo, err := secretsRepoFromEnv(get("")); err != nil || repo != "jcwearn/k3s-cluster" {
+		t.Errorf("default = %q, %v", repo, err)
+	}
+	if repo, err := secretsRepoFromEnv(get(" octo/cluster ")); err != nil || repo != "octo/cluster" {
+		t.Errorf("set = %q, %v", repo, err)
+	}
+	for _, bad := range []string{"cluster", "/cluster", "octo/", "octo/a/b"} {
+		if _, err := secretsRepoFromEnv(get(bad)); err == nil {
+			t.Errorf("%q: no error", bad)
+		}
+	}
+}

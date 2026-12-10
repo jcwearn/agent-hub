@@ -91,6 +91,7 @@ type chatRig struct {
 	st       *store.Store
 	relay    *relay.Relay
 	sessions *fakeSessions
+	checker  *fakeChecker
 	chat     *Chat
 	ui       string
 	host     string
@@ -121,15 +122,17 @@ func newChatRig(t *testing.T) *chatRig {
 	mux.Handle("GET /session/ws", rel)
 	mux.Handle("POST /session/repos", relay.AddRepo(st, testRepos))
 	mux.Handle("GET /session/attachments/{id}", relay.Attachment(st))
+	checker := &fakeChecker{}
+	mux.Handle("POST /session/secrets", relay.RequestSecret(st, checker, b.PublishEvent))
 	host := startServer(t, sessions.Authenticate(st, func(int64) {}, mux))
-	chat := &Chat{Store: st, Sessions: fs, Agents: rel, Broker: b, Repos: testRepos, PingEvery: 100 * time.Millisecond}
+	chat := &Chat{Store: st, Sessions: fs, Agents: rel, Broker: b, Repos: testRepos, Secrets: checker, PingEvery: 100 * time.Millisecond}
 	ui := startServer(t, New(st, Options{Chat: chat}, testUI).Handler())
 
 	th, err := st.CreateThread(t.Context(), "chat", "me")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &chatRig{st: st, relay: rel, sessions: fs, chat: chat, ui: ui, host: host, hostURL: "ws" + strings.TrimPrefix(host, "http") + "/session/ws", thread: th}
+	return &chatRig{st: st, relay: rel, sessions: fs, checker: checker, chat: chat, ui: ui, host: host, hostURL: "ws" + strings.TrimPrefix(host, "http") + "/session/ws", thread: th}
 }
 
 func (r *chatRig) path(suffix string) string {

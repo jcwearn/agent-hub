@@ -247,3 +247,42 @@ func TestChangedFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestTree(t *testing.T) {
+	c, h := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("recursive") != "1" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.EscapedPath() {
+		case "/repos/octo/Repo-0/git/trees/main1":
+			_, _ = w.Write([]byte(`{"sha":"main1","truncated":false,"tree":[
+				{"path":"apps","mode":"040000","type":"tree"},
+				{"path":"apps/demo/externalsecret.yaml","mode":"100644","type":"blob","size":420},
+				{"path":"apps/demo/link.yaml","mode":"120000","type":"blob","size":12},
+				{"path":"apps/demo/vendor","mode":"160000","type":"commit"}]}`))
+		case "/repos/octo/Repo-0/git/trees/huge":
+			_, _ = w.Write([]byte(`{"sha":"huge","truncated":true,"tree":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	got, err := c.Tree(t.Context(), "octo/Repo-0", "main1")
+	want := []TreeEntry{
+		{Path: "apps", Mode: "040000", Type: "tree"},
+		{Path: "apps/demo/externalsecret.yaml", Mode: "100644", Type: "blob", Size: 420},
+		{Path: "apps/demo/link.yaml", Mode: "120000", Type: "blob", Size: 12},
+		{Path: "apps/demo/vendor", Mode: "160000", Type: "commit"},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("Tree = %+v, %v", got, err)
+	}
+	if r := h.gh.lastRequest()["repositories"].([]any); len(r) != 1 || r[0] != "repo-0" {
+		t.Errorf("token repos = %v", r)
+	}
+	for _, ref := range []string{"huge", "gone"} {
+		if _, err := c.Tree(t.Context(), "octo/Repo-0", ref); err == nil {
+			t.Errorf("Tree(%s): no error", ref)
+		}
+	}
+}

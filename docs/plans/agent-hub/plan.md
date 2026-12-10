@@ -963,27 +963,51 @@ Survey of k3s-cluster's 40 ExternalSecret files, which the rules are checked aga
   - Left to PR review, which remains the real gate.
 
 #### 6.2 `request_secret` end to end (agent-host, controller)
-- agent-host `mcp.ts`: `request_secret(repo, branch, externalsecret_path, keys[{bitwarden_name, description, kind: entered|random}])`, with zod limits. It is synchronous like `checkout_repo`: it POSTs `/session/secrets` on `:8081` and returns either the refusal or "card #N raised; open the PR as a draft; the answer arrives as a message". Added to `allowedTools`.
-- Migration `0012_secret_requests.sql`: `secret_requests(thread_id, request_id, repo, branch, path, namespace, keys jsonb, status needs_approval|pending|created|declined|synced_notified, pr_number, decided_by, ...)`. Metadata only.
-- `request_secret` works only in one repo, `SECRETS_REPO` (default `jcwearn/k3s-cluster`); any other repo is refused.
-- The controller resolves the branch head to a commit and runs 6.1's check against it and the registry's default branch. It records the row (with the commit it checked) and its event, and audits kind `secret`, refusals included.
-- `POST /api/threads/{id}/secrets/{requestId}`:
-  - Takes `{response: approve|created|declined, reason?}`, decoded with `DisallowUnknownFields`, so a `value` field (or any other) gets 400.
-  - `approve` only from `needs_approval`; `created` and `declined` only from `pending`.
-  - Created and Declined queue a message through the handoffs' `deliver` path, with any reason fenced as untrusted. Each decision is audited.
-  - On **Created**, the check runs again at the branch head. If the ExternalSecret or its classification changed, the answer is 409 "the ExternalSecret changed; call request_secret again".
-- The tool's description sends other secret kinds (GitHub Actions secrets, `secrets.enc.env`, SOPS) and changed values (force-sync) to `request_user_action` handoffs.
-- Acceptance: a host test (the tool posts and returns the refusal or the card); chat and store tests (the check's outcomes, the state transitions, 409 on a repeat, the queued and fenced message, the audit rows); **a test that a body with a value field gets 400**.
+Planned in detail on 2026-12-10, with the adversarial pass, a fresh review subagent, and a second review of the reuse check the owner asked for on #67.
+- **The tool:** agent-host `mcp.ts` `request_secret(repo, branch, externalsecret_path, keys[{bitwarden_name, description, kind: entered|random}])`, with zod limits.
+  - It is synchronous like `checkout_repo`: it POSTs `/session/secrets` on `:8081` and returns either the refusal or "Secret card <id> is in front of the user [as an approval first for: …]; keep the PR a draft until Created".
+  - A non-JSON reply (no GitHub App, so no route) becomes a pointer to `request_user_action`.
+  - It is in `allowedTools`. Its description sends other secret kinds (GitHub Actions secrets, `secrets.enc.env`, SOPS) and changed values (force-sync) to `request_user_action`.
+- **`secrets.Checker`** (`internal/secrets/run.go`):
+  - `request_secret` works only in `SECRETS_REPO` (default `jcwearn/k3s-cluster`).
+  - The branch must be one the calling thread created (`AgentRefOwner`): not `refs/…`, not the default branch, and pushed.
+  - It resolves the branch head and the default branch's **tip** to SHAs and runs 6.1's `Fetch` and `Check` against them.
+- **Keys already in use** (asked for by the owner on #67):
+  - For `apps/<ns>/<file>`, `Fetch` lists the tree at main's tip with the new `github.Client.Tree` (a truncated tree is an error). It reads every regular file under `apps/<ns>/`, at any depth and with any extension except images and fonts, including the requested path: at most 100 files of at most 256 KiB.
+  - An added key found there as a whole token, case-insensitively, needs approval ("already used in "<file>" on main").
+  - So does any key when files were left unread (links, submodules, too large, over the cap), or when an `external-secrets.io` file there fails the parse, since it could read keys without naming them (`dataFrom`, UUID keys).
+- **6.1b changes:** `Result.Digest` (the file's sha256); changed paths in reasons quoted with `QuoteToASCII`; at most 10 reasons a key, then "and N more".
+- **Migration `0015_secret_requests.sql`** (#69 took 0014): one row per card.
+  - Columns: repo, branch, path, namespace, names, commit, merge base, main commit, digest, `checked_commit`, keys (name, store, class, reasons, description, kind), status (`needs_approval|pending|created|declined|synced_notified`), decline `reason`, `pr_number`, message and decider columns.
+  - Metadata only: the only free text is the agent's one-line description of each key (≤300 printable characters), and the audit leaves it out.
+  - One open card per file (a partial unique index); at most 3 open cards per thread.
+- **`POST /session/secrets`:**
+  - Decoded with `DisallowUnknownFields`, so a `value` field anywhere gets 400.
+  - A refusal answers 422, a GitHub failure 502, a second card for the file 409, and a fourth open card 429.
+  - Otherwise it records the card (needs_approval if any key needs it, else pending), publishes `secret_request`, and answers 200 with the id and each key's class.
+  - Every outcome is audited as kind `secret`, refusals included.
+- **`POST /api/threads/{id}/secrets/{requestId}`:**
+  - Takes `{response: approve|created|declined, reason?}`, decoded with `DisallowUnknownFields`, so a `value` field gets 400.
+  - Declined needs a reason from a fixed list (`wrong_keys | not_now | use_handoff | other`). There is no free text, so nothing I type can carry a value.
+  - States: `approve` only from `needs_approval`; `created` only from `pending`; `declined` from either.
+  - **Approve and Created re-check the branch first.** A refusal, or any difference in the digest, namespace, names or a key's store, class or reasons, answers 409 "the ExternalSecret changed; decline it and ask again". GitHub down gives 502; no GitHub App gives 503, though Decline still works. The re-check's commit is stored as `checked_commit`.
+  - The state change is a conditional UPDATE. Approve answers 200 with the card. Created and Declined queue a message (fixed sentences, nothing to fence) and answer 202 through `deliver`. Each decision is audited.
+- Acceptance:
+  - `Tree`, `Checker`, `Fetch` and reuse tests;
+  - store tests for states, limits and "no value column";
+  - session-endpoint and chat tests for each code and the re-check;
+  - **tests that a body with a value field gets 400 on both endpoints**;
+  - agent-host tests for the tool, its schema and `controllerSecrets`.
 
 #### 6.3 SecretCard (SPA)
 - Approval stage: each risky key with its reason; Approve and Decline.
-- Secret stage: the repo, branch and path; each Bitwarden name with a copy button and its description; for `random` keys, `openssl rand -hex 32 | tr -d '\n' | pbcopy`. A vault link from an optional `BITWARDEN_VAULT_URL` (default `https://vault.bitwarden.com`). **Created** and **Declined** (with a reason). No input field for values.
+- Secret stage: the repo, branch and path; each Bitwarden name with a copy button and its description; for `random` keys, `openssl rand -hex 32 | tr -d '\n' | pbcopy`. A vault link from an optional `BITWARDEN_VAULT_URL` (default `https://vault.bitwarden.com`). **Created** and **Declined**, the latter with a choice of reasons (wrong keys, not now, use a handoff, other) and no text box. No input field anywhere. Each description is shown as the agent's words.
 - `transcript.ts` handles the `secret_request` and decision events. It follows the Phase 5 look: amber while it needs me, folded once decided.
 - Acceptance: RTL tests for both stages' POST bodies, a check that the card has no value input, a usable layout at 390px, and a preview state with screenshots.
 
 #### 6.4 Merge watch and `SecretSynced` (controller)
 - The reconcile loop polls the branch PR of each `created` request (`BranchPR`, about every 60s, configurable).
-- On merge it marks the row and queues "PR #N merged: confirm ExternalSecret <ns>/<name> is SecretSynced with kubectl and report" (naming every ExternalSecret in the file), which starts or resumes the session. If the merged file differs from the one checked, the message says so. A PR closed without merging ends the watch quietly.
+- On merge it marks the row and queues "PR #N merged: confirm ExternalSecret <ns>/<name> is SecretSynced with kubectl and report" (naming every ExternalSecret in the file), which starts or resumes the session. If the merged file differs from the one at `checked_commit`, the message says so. A PR closed without merging ends the watch quietly.
 - Acceptance: manager tests with a fake GitHub (merged gives one message; open gives none; closed gives none) and a test that a restart doesn't send the message twice.
 
 #### K1 Deploy and teach the flow (k3s-cluster; after the 6.4 release)

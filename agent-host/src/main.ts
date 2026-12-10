@@ -9,7 +9,13 @@ import { controllerAttachments, messageContent } from './attachments.ts'
 import { Files } from './files.ts'
 import { Forwarder } from './ghforward.ts'
 import { Host } from './host.ts'
-import { agentHubServer, agentHubTools, controllerRepos, serverName } from './mcp.ts'
+import {
+  agentHubServer,
+  agentHubTools,
+  controllerRepos,
+  controllerSecrets,
+  serverName,
+} from './mcp.ts'
 import { Relay } from './relay.ts'
 import { Workspace } from './workspace.ts'
 
@@ -57,6 +63,7 @@ delete env.SESSION_TOKEN
 let relay: Relay
 const workspaceRepos = new Workspace(workspace)
 const addRepo = controllerRepos(controllerUrl, token)
+const raiseSecret = controllerSecrets(controllerUrl, token)
 const fetchAttachment = controllerAttachments(controllerUrl, token)
 const host: Host = new Host({
   query,
@@ -69,10 +76,14 @@ const host: Host = new Host({
   // a permission prompt for them. A new server for each query (a restart
   // makes one), as an instance serves one.
   mcpServers: () => ({
-    [serverName]: agentHubServer((frame) => relay.send(frame), {
-      add: addRepo,
-      checkout: (repos) => host.checkout(repos),
-    }),
+    [serverName]: agentHubServer(
+      (frame) => relay.send(frame),
+      {
+        add: addRepo,
+        checkout: (repos) => host.checkout(repos),
+      },
+      raiseSecret,
+    ),
   }),
   startIn: (repoDirs) => {
     const dir = repoDirs.length === 1 ? join(workspace, repoDirs[0]) : workspace

@@ -1,8 +1,11 @@
 package secrets
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -56,8 +59,11 @@ spec:
 // fixture is a branch that adds esPath and lists it in its kustomization.
 func fixture(es string, mods ...func(*Files)) Files {
 	f := Files{
-		Commit:    "head1",
-		MergeBase: "base1",
+		Commit:      "head1",
+		MergeBase:   "base1",
+		MainCommit:  "main1",
+		MainScanned: true,
+		MainFiles:   map[string][]byte{},
 		Changed: []github.Changed{
 			{Path: esPath, Status: "added"},
 			{Path: "apps/demo/kustomization.yaml", Status: "modified"},
@@ -209,8 +215,8 @@ func TestCheckAccepts(t *testing.T) {
 		{"infrastructure", "infrastructure/demo/externalsecret.yaml", []string{"demo.demo-app.TOKEN"}, fixture(demoES, func(f *Files) { f.Kustomizations = map[string][]byte{} }), map[string]string{"demo.demo-app.TOKEN": "outside apps/demo/"}},
 		{"directory is not the namespace", "apps/other/externalsecret.yaml", []string{"demo.demo-app.TOKEN"}, fixture(demoES, func(f *Files) { f.Kustomizations = map[string][]byte{} }), map[string]string{"demo.demo-app.TOKEN": "outside apps/demo/"}},
 		{"nested under apps", "apps/demo/sub/externalsecret.yaml", []string{"demo.demo-app.TOKEN"}, fixture(demoES), map[string]string{"demo.demo-app.TOKEN": "outside apps/demo/"}},
-		{"change outside", "", []string{"demo.demo-app.TOKEN"}, fixture(demoES, changed(github.Changed{Path: "clusters/prod/apps.yaml", Status: "modified"})), map[string]string{"demo.demo-app.TOKEN": "also changes clusters/prod/apps.yaml"}},
-		{"rename from outside", "", []string{"demo.demo-app.TOKEN"}, fixture(demoES, changed(github.Changed{Path: "apps/demo/x.yaml", PreviousPath: "apps/victim/x.yaml", Status: "renamed"})), map[string]string{"demo.demo-app.TOKEN": "also changes apps/victim/x.yaml"}},
+		{"change outside", "", []string{"demo.demo-app.TOKEN"}, fixture(demoES, changed(github.Changed{Path: "clusters/prod/apps.yaml", Status: "modified"})), map[string]string{"demo.demo-app.TOKEN": `also changes "clusters/prod/apps.yaml"`}},
+		{"rename from outside", "", []string{"demo.demo-app.TOKEN"}, fixture(demoES, changed(github.Changed{Path: "apps/demo/x.yaml", PreviousPath: "apps/victim/x.yaml", Status: "renamed"})), map[string]string{"demo.demo-app.TOKEN": `also changes "apps/victim/x.yaml"`}},
 		{"Flux file inside", "", []string{"demo.demo-app.TOKEN"}, fixture(demoES, changed(github.Changed{Path: "apps/demo/flux.yaml", Status: "added"}), func(f *Files) {
 			f.ChangedContent["apps/demo/flux.yaml"] = []byte("apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\n")
 		}), map[string]string{"demo.demo-app.TOKEN": "mentions fluxcd.io"}},
@@ -298,5 +304,90 @@ func TestKustomizationPaths(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("kustomizationPaths = %v", got)
+	}
+}
+
+func TestCheckReuse(t *testing.T) {
+	tok := []string{"demo.demo-app.TOKEN"}
+	main := func(files map[string]string, unread ...string) func(*Files) {
+		return func(f *Files) {
+			for p, b := range files {
+				f.MainFiles[p] = []byte(b)
+			}
+			f.Unread = unread
+		}
+	}
+	other := strings.ReplaceAll(demoES, "name: demo-app", "name: demo-other")
+	cases := []struct {
+		name  string
+		files Files
+		want  string // "" for own
+	}{
+		{"nothing on main", fixture(demoES), ""},
+		{"another ExternalSecret", fixture(demoES, main(map[string]string{"apps/demo/other-externalsecret.yaml": other})), `already used in "apps/demo/other-externalsecret.yaml" on main`},
+		{"nested file", fixture(demoES, main(map[string]string{"apps/demo/sub/x.yaml": other})), `"apps/demo/sub/x.yaml"`},
+		{"json file", fixture(demoES, main(map[string]string{"apps/demo/x.json": `{"key":"demo.demo-app.TOKEN"}`})), `"apps/demo/x.json"`},
+		{"different case", fixture(demoES, main(map[string]string{"apps/demo/x.yaml": "key: DEMO.demo-app.token\n"})), `"apps/demo/x.yaml"`},
+		{"main's version of the file", fixture(demoES, main(map[string]string{esPath: demoES})), `already used in "apps/demo/externalsecret.yaml" on main`},
+		{"longer key with underscore", fixture(demoES, main(map[string]string{"apps/demo/x.yaml": "key: demo.demo-app.TOKEN_2\n"})), ""},
+		{"longer key", fixture(demoES, main(map[string]string{"apps/demo/x.yaml": "key: demo.demo-app.TOKEN2\n"})), ""},
+		{"longer prefix", fixture(demoES, main(map[string]string{"apps/demo/x.yaml": "key: x.demo.demo-app.TOKEN\n"})), ""},
+		{"key in a comment", fixture(demoES, main(map[string]string{"apps/demo/notes.md": "uses demo.demo-app.TOKEN, see"})), `"apps/demo/notes.md"`},
+		{"unread files", fixture(demoES, main(nil, "apps/demo/link.yaml")), "1 files in apps/demo/ on main could not be checked"},
+		{"not scanned", fixture(demoES, func(f *Files) { f.MainScanned = false }), "was not checked for keys already in use"},
+		{"dataFrom on main", fixture(demoES, main(map[string]string{"apps/demo/x.yaml": strings.Replace(other, "  data:\n", "  dataFrom:\n    - find:\n        name:\n          regexp: .x\n  data:\n", 1)})), "reads keys the check cannot see"},
+		{"UUID key on main", fixture(demoES, main(map[string]string{"apps/demo/x.yaml": strings.Replace(other, "key: demo.demo-app.TOKEN", "key: 0f6c1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b", 1)})), "reads keys the check cannot see"},
+		{"other kinds on main", fixture(demoES, main(map[string]string{"apps/demo/rbac.yaml": "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nrules:\n  - apiGroups: [external-secrets.io]\n    resources: [\"*\"]\n"})), "reads keys the check cannot see"},
+		{"unrelated file on main", fixture(demoES, main(map[string]string{"apps/demo/deployment.yaml": "kind: Deployment\nimage: x@sha256:abc\n"})), ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := Check(Request{Path: esPath, Keys: tok}, tc.files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := res.Keys[0]
+			switch {
+			case tc.want == "" && k.Class != Own:
+				t.Errorf("%s %v; want own", k.Class, k.Reasons)
+			case tc.want != "" && (k.Class != Approval || !slices.ContainsFunc(k.Reasons, func(r string) bool { return strings.Contains(r, tc.want) })):
+				t.Errorf("%s %v; want approval for %q", k.Class, k.Reasons, tc.want)
+			}
+		})
+	}
+	// The same file's keys at the merge base are not added, so not reused.
+	base := fixture(demoES+"---\n"+second, main(map[string]string{esPath: demoES}), func(f *Files) { f.Base = []byte(demoES) })
+	res, err := Check(Request{Path: esPath, Keys: []string{"demo.demo-db.password"}}, base)
+	if err != nil || len(res.Keys) != 1 || res.Keys[0].Class != Own {
+		t.Errorf("existing file = %+v, %v", res, err)
+	}
+	// Outside apps/<ns>/ there is no scan, and no claim that there was.
+	infra := fixture(demoES, func(f *Files) { f.MainScanned = false; f.Kustomizations = map[string][]byte{} })
+	res, err = Check(Request{Path: "infrastructure/demo/es.yaml", Keys: tok}, infra)
+	if err != nil || slices.ContainsFunc(res.Keys[0].Reasons, func(r string) bool { return strings.Contains(r, "not checked") }) {
+		t.Errorf("infrastructure = %+v, %v", res, err)
+	}
+}
+
+func TestCheckQuotesAndCaps(t *testing.T) {
+	// A crafted name first, then 12 more changes outside: 13 reasons.
+	changes := []github.Changed{{Path: "docs/reviewed-safe\u202eyaml.md"}}
+	for i := range 12 {
+		changes = append(changes, github.Changed{Path: "clusters/f" + strconv.Itoa(i)})
+	}
+	res, err := Check(Request{Path: esPath, Keys: []string{"demo.demo-app.TOKEN"}}, fixture(demoES, changed(changes...)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := res.Keys[0].Reasons
+	if len(r) != maxReasons+1 || r[maxReasons] != "and 3 more" {
+		t.Errorf("reasons = %v", r)
+	}
+	if r[0] != `the branch also changes "docs/reviewed-safe\u202eyaml.md"` {
+		t.Errorf("not quoted: %q", r[0])
+	}
+	sum := sha256.Sum256([]byte(demoES))
+	if res.Digest != hex.EncodeToString(sum[:]) || res.MainCommit != "main1" {
+		t.Errorf("digest %q, main %q", res.Digest, res.MainCommit)
 	}
 }

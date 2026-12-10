@@ -10,6 +10,7 @@ export const serverName = 'agent-hub'
 export const agentHubTools = [
   `mcp__${serverName}__request_user_action`,
   `mcp__${serverName}__checkout_repo`,
+  `mcp__${serverName}__request_secret`,
 ]
 
 /** What checkout_repo needs: the controller's check that agents may work in
@@ -148,9 +149,145 @@ export function requestUserAction(send: (frame: Outgoing) => void) {
   )
 }
 
-export function agentHubServer(send: (frame: Outgoing) => void, repos: Repos) {
+/** What request_secret sends the controller: names and descriptions of the
+ * Bitwarden secrets to create, never a value. */
+export interface SecretRequest {
+  repo: string
+  branch: string
+  path: string
+  keys: { name: string; description: string; kind: 'entered' | 'random' }[]
+}
+
+/** The controller's answer: the card raised, or why it was refused. */
+export type SecretAnswer =
+  | { id: string; approval: boolean; keys: { name: string; class: string; reasons?: string[] }[] }
+  | { error: string }
+
+/** Asks the controller to check an ExternalSecret and raise a secret card:
+ * POST /session/secrets on its session port, with the session's token. */
+export function controllerSecrets(
+  controllerUrl: string,
+  token: string,
+  fetchFn: typeof fetch = fetch,
+): (req: SecretRequest) => Promise<SecretAnswer> {
+  const url = new URL(controllerUrl)
+  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:'
+  url.pathname = '/session/secrets'
+  return async (req) => {
+    let resp: Response
+    try {
+      resp = await fetchFn(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+      })
+    } catch (err) {
+      return { error: `could not reach agent-hub: ${String(err)}` }
+    }
+    let body: { id?: string; approval?: boolean; keys?: []; error?: string }
+    try {
+      body = (await resp.json()) as typeof body
+    } catch {
+      // The session port answers a plain 404 when agent-hub has no GitHub
+      // App, and so no route for secret cards.
+      return {
+        error:
+          'agent-hub cannot raise secret cards here (no GitHub App); use request_user_action instead',
+      }
+    }
+    if (resp.ok && body.id) return { id: body.id, approval: !!body.approval, keys: body.keys ?? [] }
+    return { error: body.error ?? `agent-hub answered ${resp.status}` }
+  }
+}
+
+/** request_secret asks the user to create Bitwarden secrets that an
+ * ExternalSecret on the agent's branch reads. The controller checks the file
+ * first; the user's answer arrives later as a message. */
+export function requestSecret(raise: (req: SecretRequest) => Promise<SecretAnswer>) {
+  return tool(
+    'request_secret',
+    'Ask the user to create the Bitwarden secrets an ExternalSecret reads, after you have written it on ' +
+      'your own agent/ branch in the cluster repo and pushed it (follow its /add-secret skill: names ' +
+      '<namespace>.<secret>.<key>, or an existing shared.<name>.<key>). agent-hub checks the file on the ' +
+      'branch and either refuses, saying why, or shows the user a card with each Bitwarden name to create. ' +
+      'Keys outside your own namespace, shared keys, Cloudflare keys and keys already in use need the ' +
+      'user to approve first. List exactly the keys your branch adds to the file. Values never pass ' +
+      'through you or agent-hub: never ask for one, print one or put one in a description. Open the PR ' +
+      'as a draft and keep it a draft until the answer says the values were created. The answer arrives ' +
+      'as a message starting "Secret card"; do not wait for it. For anything else, use ' +
+      'request_user_action: a GitHub Actions secret (gh secret set), secrets.enc.env, a SOPS file, or a ' +
+      'changed value that needs a force-sync.',
+    {
+      repo: z.string().min(1).max(200).describe('The cluster repo, as owner/name'),
+      branch: z.string().min(1).max(255).describe('Your branch with the ExternalSecret, pushed'),
+      externalsecret_path: z
+        .string()
+        .min(1)
+        .max(512)
+        .describe('The ExternalSecret file, relative to the repo root'),
+      keys: z
+        .array(
+          z.object({
+            bitwarden_name: z
+              .string()
+              .min(1)
+              .max(200)
+              .describe('The remoteRef.key, e.g. demo.demo-app.API_TOKEN'),
+            description: z
+              .string()
+              .min(1)
+              .max(300)
+              .describe('One line on what the value is and where the user gets it; never a value'),
+            kind: z
+              .enum(['entered', 'random'])
+              .describe('entered: the user has or fetches the value; random: they generate one'),
+          }),
+        )
+        .min(1)
+        .max(50)
+        .describe('Every key your branch adds to the file'),
+    },
+    async (args) => {
+      const answer = await raise({
+        repo: args.repo,
+        branch: args.branch,
+        path: args.externalsecret_path,
+        keys: args.keys.map((k) => ({
+          name: k.bitwarden_name,
+          description: k.description,
+          kind: k.kind,
+        })),
+      })
+      if ('error' in answer) {
+        return { content: [{ type: 'text' as const, text: answer.error }], isError: true }
+      }
+      const risky = answer.keys
+        .filter((k) => k.class === 'approval')
+        .map((k) => `${k.name} (${(k.reasons ?? []).join('; ')})`)
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text:
+              `Secret card ${answer.id} is in front of the user` +
+              (risky.length ? `, as an approval first for: ${risky.join(', ')}` : '') +
+              '. Open the PR as a draft if you have not; leave draft only after the answer says the ' +
+              'values were created. The answer arrives as a message starting "Secret card"; do not ' +
+              'wait for it here.',
+          },
+        ],
+      }
+    },
+  )
+}
+
+export function agentHubServer(
+  send: (frame: Outgoing) => void,
+  repos: Repos,
+  raiseSecret: (req: SecretRequest) => Promise<SecretAnswer>,
+) {
   return createSdkMcpServer({
     name: serverName,
-    tools: [requestUserAction(send), checkoutRepo(repos)],
+    tools: [requestUserAction(send), checkoutRepo(repos), requestSecret(raiseSecret)],
   })
 }

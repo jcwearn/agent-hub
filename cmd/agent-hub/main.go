@@ -33,6 +33,7 @@ import (
 	"github.com/jcwearn/agent-hub/internal/ratelimit"
 	"github.com/jcwearn/agent-hub/internal/relay"
 	"github.com/jcwearn/agent-hub/internal/resume"
+	"github.com/jcwearn/agent-hub/internal/secrets"
 	"github.com/jcwearn/agent-hub/internal/server"
 	"github.com/jcwearn/agent-hub/internal/sessions"
 	"github.com/jcwearn/agent-hub/internal/store"
@@ -186,8 +187,26 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 	chat := &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b, Titles: proxy, Resume: res}
 	if gh != nil {
 		chat.Repos, chat.PRs = gh.Registry, gh
+		repo, err := secretsRepoFromEnv(os.Getenv)
+		if err != nil {
+			return nil, nil, err
+		}
+		checker := &secrets.Checker{Source: gh, Owners: st, Repo: repo}
+		mux.Handle("POST /session/secrets", relay.RequestSecret(st, checker, b.PublishEvent))
+		chat.Secrets = checker
+		slog.Info("secret cards on", "repo", repo)
 	}
 	return chat, sessions.Authenticate(st, mgr.Heartbeat, mux), nil
+}
+
+// secretsRepoFromEnv reads the repo whose ExternalSecrets secret cards are
+// for.
+func secretsRepoFromEnv(getenv func(string) string) (string, error) {
+	repo := envOrFrom(getenv, "SECRETS_REPO", "jcwearn/k3s-cluster")
+	if owner, name, ok := strings.Cut(repo, "/"); !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return "", fmt.Errorf("SECRETS_REPO must be owner/name, not %q", repo)
+	}
+	return repo, nil
 }
 
 // limitsFromEnv reads each session's limits on the two proxies. Rates are

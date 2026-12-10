@@ -307,3 +307,44 @@ func (c *Client) ChangedFiles(ctx context.Context, repo, base, head string) (str
 	}
 	return out.MergeBase.SHA, files, nil
 }
+
+// TreeEntry is one path in a commit's tree.
+type TreeEntry struct {
+	Path string
+	// Mode is the git file mode: 100644 or 100755 for a regular file,
+	// 120000 for a symlink, 040000 for a tree, 160000 for a submodule.
+	Mode string
+	// Type is blob, tree or commit (a submodule).
+	Type string
+	// Size is a blob's size in bytes, 0 for anything else.
+	Size int
+}
+
+// Tree lists every path in repo at ref, recursively. A tree too large for
+// GitHub to list in full is an error, so callers never act on part of it.
+func (c *Client) Tree(ctx context.Context, repo, ref string) ([]TreeEntry, error) {
+	tok, err := c.Token(ctx, []string{repo}, Read)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Tree []struct {
+			Path string `json:"path"`
+			Mode string `json:"mode"`
+			Type string `json:"type"`
+			Size int    `json:"size"`
+		} `json:"tree"`
+		Truncated bool `json:"truncated"`
+	}
+	if err := c.App.do(ctx, tok, http.MethodGet, "/repos/"+repo+"/git/trees/"+escapePath(ref)+"?recursive=1", nil, http.StatusOK, &out); err != nil {
+		return nil, err
+	}
+	if out.Truncated {
+		return nil, fmt.Errorf("the tree of %s at %s is too large to list", repo, ref)
+	}
+	entries := make([]TreeEntry, len(out.Tree))
+	for i, e := range out.Tree {
+		entries[i] = TreeEntry{Path: e.Path, Mode: e.Mode, Type: e.Type, Size: e.Size}
+	}
+	return entries, nil
+}

@@ -10,7 +10,7 @@
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
 | 4. Claude Code parity | Complete | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance and phone re-check passed 2026-12-08; 0.25.0 deployed (k3s-cluster #1325) |
 | 5. UI/UX | Complete | 2026-12-08 | 5.0–5.6 (#42–#48, 0.31.0) and the polish pass 5.7–5.10 (#49–#53, 0.35.0), deployed via k3s-cluster #1326 and #1327 |
-| 6. Secret handoff | In Progress | 2026-12-10 | 6.0 (#55) and 6.1a (#63) merged; 6.1b (the check) in review |
+| 6. Secret handoff | In Progress | 2026-12-10 | 6.0, 6.1a, 6.1b merged (#55, #63, #67); 6.2 (`request_secret` end to end) in review |
 | 7. Audit and notifications | Not Started | — | — |
 | 8. Multi-agent orchestration | Not Started | — | — |
 
@@ -1185,3 +1185,20 @@
   - `sigs.k8s.io/yaml` is now a direct dependency.
   - Next: 6.2 (`request_secret` end to end), including `SECRETS_REPO`, the commit recorded
     on the row, and the re-check on Created.
+- 2026-12-10: 6.2 (`request_secret` end to end).
+  - Planned with the adversarial pass and two fresh reviews (plan.md 6.2).
+  - Owner decisions:
+    - Decline takes a fixed reason only, with no free text.
+    - Only the calling thread's own branch is accepted.
+    - Approve and Created both re-check, and compare the digest, namespace, names and each key's store, class and reasons.
+    - A key already used under `apps/<ns>/` on main needs approval (asked for on #67).
+  - Code:
+    - `github.Client.Tree`;
+    - `secrets.Checker` (`run.go`), which resolves the default branch's tip and scans `apps/<ns>/` there;
+    - store `secret_requests` (migration 0015, because #69 took 0014): `RaiseSecretRequest`, `SecretRequest`, `DecideSecretRequest`;
+    - `relay.RequestSecret` on `POST /session/secrets`;
+    - `answerSecret` on `POST /api/threads/{id}/secrets/{requestId}`;
+    - `SECRETS_REPO` in main;
+    - agent-host `request_secret` and `controllerSecrets`.
+  - Events `secret_request` and `secret_decision` are emitted. The SPA ignores them until 6.3 renders the card.
+  - Next: 6.3 (SecretCard), with the fixed decline reasons and descriptions shown as the agent's words.

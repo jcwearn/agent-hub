@@ -36,6 +36,9 @@ type ChatStore interface {
 	EventsAfter(ctx context.Context, threadID, after int64, limit int) ([]store.Event, error)
 	AnswerHandoff(ctx context.Context, threadID int64, requestID, response, text, by string,
 		compose func(store.Handoff) string) (store.Handoff, store.Message, []store.Event, error)
+	SecretRequest(ctx context.Context, threadID int64, requestID string) (store.SecretRequest, error)
+	DecideSecretRequest(ctx context.Context, threadID int64, requestID, response, reason, checked, by string,
+		compose func(store.SecretRequest) string) (store.SecretRequest, *store.Message, []store.Event, error)
 	Audit(ctx context.Context, e store.AuditEvent) (store.AuditEvent, error)
 	AddThreadRepos(ctx context.Context, threadID int64, repos []string, by string) ([]string, error)
 	ThreadRepos(ctx context.Context, threadID int64) ([]string, error)
@@ -86,6 +89,9 @@ type Chat struct {
 	// Resume, if set, resumes threads after a usage limit; a message, an
 	// interrupt or a stop from the user cancels a pending resume.
 	Resume Resume
+	// Secrets re-checks a secret card's ExternalSecret before it is
+	// approved or marked created; nil without a GitHub App.
+	Secrets relay.SecretChecker
 	// Titles, if set, writes a short title for a new thread after the first
 	// sentence has named it.
 	Titles Completer
@@ -112,6 +118,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 		"PATCH /api/threads/{id}/mode":                     s.setMode,
 		"POST /api/threads/{id}/permissions/{requestId}":   s.decide,
 		"POST /api/threads/{id}/handoffs/{requestId}":      s.answerHandoff,
+		"POST /api/threads/{id}/secrets/{requestId}":       s.answerSecret,
 		"POST /api/threads/{id}/session/stop":              s.stopSession,
 		"GET /api/threads/{id}/repos":                      s.threadRepos,
 		"POST /api/threads/{id}/attachments":               s.uploadAttachment,

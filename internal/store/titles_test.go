@@ -76,3 +76,37 @@ func TestSetTitleIfDefault(t *testing.T) {
 		t.Errorf("blank: err = %v, want ErrInvalidTitle", err)
 	}
 }
+
+func TestSetTitleIf(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+
+	th, err := s.CreateThread(ctx, "First sentence", "me@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetTitleIf(ctx, th.ID, "First sentence", "Summary title"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Thread(ctx, th.ID); got.Title != "Summary title" {
+		t.Errorf("title = %q", got.Title)
+	}
+	// The title has moved on: the stale one is not replaced.
+	if _, err := s.SetTitleIf(ctx, th.ID, "First sentence", "Late title"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("stale: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestCleanTitle(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"Fix flaky login test", "Fix flaky login test"},
+		{`"Fix flaky login test."`, "Fix flaky login test"},
+		{"Title: **Session toolchain**\nExtra line", "Session toolchain"},
+		{"  # retry backoff  ", "Retry backoff"},
+		{"\n\n", ""},
+	} {
+		if got := CleanTitle(tc.in); got != tc.want {
+			t.Errorf("CleanTitle(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

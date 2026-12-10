@@ -50,6 +50,26 @@ func TitleFrom(text string) string {
 		}
 		line = line[:end]
 	}
+	return shortTitle(line)
+}
+
+// CleanTitle tidies a title a model wrote: its first line, without quotes,
+// markdown or a "Title:" label, cut as TitleFrom cuts. It returns "" when
+// nothing is left.
+func CleanTitle(reply string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(reply), "\n")
+	line = strings.NewReplacer("`", "", "**", "", "__", "", "#", "").Replace(line)
+	line = strings.TrimSpace(line)
+	if l, ok := strings.CutPrefix(strings.ToLower(line), "title:"); ok {
+		line = line[len(line)-len(l):]
+	}
+	line = strings.Trim(strings.TrimSpace(line), "\"'“”‘’")
+	return shortTitle(strings.Join(strings.Fields(line), " "))
+}
+
+// shortTitle trims line's trailing punctuation, cuts it to MaxAutoTitleLen at
+// a word and capitalises it.
+func shortTitle(line string) string {
 	line = strings.TrimRight(line, " .,;:")
 	if utf8.RuneCountInString(line) > MaxAutoTitleLen {
 		runes := []rune(line)[:MaxAutoTitleLen]
@@ -69,6 +89,12 @@ func TitleFrom(text string) string {
 // thread_title event so open views follow. A thread already named, by the
 // user or before, is left alone: it returns ErrNotFound and no event.
 func (s *Store) SetTitleIfDefault(ctx context.Context, threadID int64, title string) (Event, error) {
+	return s.SetTitleIf(ctx, threadID, DefaultTitle, title)
+}
+
+// SetTitleIf titles a thread whose title is still want, as SetTitleIfDefault
+// does: a thread renamed since returns ErrNotFound and no event.
+func (s *Store) SetTitleIf(ctx context.Context, threadID int64, want, title string) (Event, error) {
 	title, err := normalizeTitle(title, "")
 	if err != nil {
 		return Event{}, err
@@ -82,7 +108,7 @@ func (s *Store) SetTitleIfDefault(ctx context.Context, threadID int64, title str
 		var id int64
 		err := tx.QueryRow(ctx,
 			`UPDATE threads SET title = $2 WHERE id = $1 AND title = $3 RETURNING id`,
-			threadID, title, DefaultTitle).Scan(&id)
+			threadID, title, want).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}

@@ -69,17 +69,17 @@ export function PlanCard({ threadId, item }: { threadId: number; item: Permissio
           <Button
             size="sm"
             disabled={sending}
-            onClick={() => decide({ allow: true, mode: 'acceptEdits' })}
+            onClick={() => decide({ allow: true, mode: 'auto' })}
           >
-            Approve and auto-accept edits
+            Approve in auto mode
           </Button>
           <Button
             size="sm"
             variant="secondary"
             disabled={sending}
-            onClick={() => decide({ allow: true, mode: 'auto' })}
+            onClick={() => decide({ allow: true, mode: 'acceptEdits' })}
           >
-            Approve in auto mode
+            Approve and auto-accept edits
           </Button>
           <Button
             size="sm"

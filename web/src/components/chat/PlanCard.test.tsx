@@ -25,6 +25,11 @@ describe('PlanCard', () => {
     expect(screen.getByRole('heading', { name: 'Add a README' })).toBeTruthy()
   })
 
+  it('leads with approving in auto mode', () => {
+    render(<PlanCard threadId={3} item={plan} />)
+    expect(screen.getAllByRole('button')[0]?.textContent).toBe('Approve in auto mode')
+  })
+
   it('approves into accept-edits, auto or the default mode', async () => {
     const body = stubFetch()
     const { unmount } = render(<PlanCard threadId={3} item={plan} />)

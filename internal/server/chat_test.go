@@ -887,6 +887,10 @@ func (f *fakePRs) BranchPR(_ context.Context, repo, branch string) (*github.PR, 
 		return &github.PR{Number: 7, State: "open", Draft: true, URL: "https://github.com/" + repo + "/pull/7"}, nil
 	case "agent/broken":
 		return nil, errors.New("GitHub is down")
+	case "agent/ready":
+		return &github.PR{Number: 9, Title: "Add retries", State: "open", URL: "https://github.com/" + repo + "/pull/9"}, nil
+	case "agent/done":
+		return &github.PR{Number: 3, State: "merged", URL: "https://github.com/" + repo + "/pull/3"}, nil
 	}
 	return nil, nil
 }
@@ -1070,5 +1074,61 @@ func TestModelTitleFailureKeepsFirstSentence(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if got, _ := r.st.Thread(t.Context(), th.ID); got.Title != "The login test is flaky" {
 		t.Errorf("title = %q", got.Title)
+	}
+}
+
+func TestOpenPRs(t *testing.T) {
+	r := newChatRig(t)
+	ctx := t.Context()
+	get := func() []openPR {
+		t.Helper()
+		resp, err := http.Get(r.ui + "/api/prs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var out struct{ PRs []openPR }
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != http.StatusOK || out.PRs == nil {
+			t.Fatalf("GET /api/prs = %d: %v", resp.StatusCode, err)
+		}
+		return out.PRs
+	}
+	// Without GitHub there is nothing to list.
+	if prs := get(); len(prs) != 0 {
+		t.Errorf("no GitHub: %+v", prs)
+	}
+
+	r.chat.PRs = &fakePRs{}
+	other, err := r.st.CreateThread(ctx, "Other work", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []struct {
+		thread    int64
+		repo, ref string
+	}{
+		{r.thread.ID, "octo/app", "refs/heads/agent/ready"},
+		{r.thread.ID, "octo/app", "refs/heads/agent/done"},
+		{r.thread.ID, "octo/app", "refs/heads/agent/broken"},
+		{r.thread.ID, "octo/app", "refs/heads/agent/new"},
+		{other.ID, "octo/infra", "refs/heads/agent/fix"},
+	} {
+		if err := r.st.RecordAgentRef(ctx, ref.repo, ref.ref, ref.thread); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prs := get()
+	if len(prs) != 2 {
+		t.Fatalf("prs = %+v, want the two open ones", prs)
+	}
+	byNum := map[int]openPR{}
+	for _, p := range prs {
+		byNum[p.Number] = p
+	}
+	if p := byNum[9]; p.Title != "Add retries" || p.Repo != "octo/App" || p.Branch != "agent/ready" || p.ThreadID != r.thread.ID || p.ThreadTitle != "chat" {
+		t.Errorf("#9 = %+v", p)
+	}
+	if p := byNum[7]; !p.Draft || p.ThreadID != other.ID || p.ThreadTitle != "Other work" {
+		t.Errorf("#7 = %+v", p)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -46,4 +47,25 @@ func (s *Store) ThreadAgentRefs(ctx context.Context, threadID int64) ([]AgentRef
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[AgentRef])
+}
+
+// ThreadRef is a ref a thread created, with the thread's title.
+type ThreadRef struct {
+	ThreadID    int64
+	ThreadTitle string
+	Repo        string
+	Ref         string
+}
+
+// RecentAgentRefs returns the refs created by threads active within the
+// last since, newest thread first.
+func (s *Store) RecentAgentRefs(ctx context.Context, since time.Duration) ([]ThreadRef, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT t.id, t.title, r.repo, r.ref FROM agent_refs r JOIN threads t ON t.id = r.thread_id
+		WHERE t.updated_at > now() - make_interval(secs => $1)
+		ORDER BY t.updated_at DESC, t.id DESC, r.created_at, r.repo, r.ref`, since.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ThreadRef])
 }

@@ -144,6 +144,7 @@ export function listRepos(): Promise<Repo[]> {
 
 export interface PullRequest {
   number: number
+  title?: string
   state: 'open' | 'closed' | 'merged'
   draft: boolean
   url: string
@@ -158,6 +159,18 @@ export interface ThreadRepo {
 
 export async function threadRepos(threadId: number): Promise<ThreadRepo[]> {
   return (await request<{ repos: ThreadRepo[] }>('GET', `/api/threads/${threadId}/repos`)).repos
+}
+
+/** An open pull request from a recent thread's agent/ branch. */
+export interface OpenPR extends PullRequest {
+  repo: string
+  branch: string
+  threadId: number
+  threadTitle: string
+}
+
+export async function openPRs(): Promise<OpenPR[]> {
+  return (await request<{ prs: OpenPR[] }>('GET', '/api/prs')).prs
 }
 
 export function interrupt(threadId: number): Promise<void> {

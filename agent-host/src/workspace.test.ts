@@ -76,6 +76,7 @@ test('checks out repos, links their skills and imports their CLAUDE.md', async (
   )
   const md = readFileSync(join(root, 'CLAUDE.md'), 'utf8')
   assert.match(md, /- `app\/`: octo\/app/)
+  assert.match(md, /end your final message with its URL/)
   assert.match(md, /^@app\/CLAUDE\.md$/m)
 
   // The same again: nothing cloned, nothing changed.

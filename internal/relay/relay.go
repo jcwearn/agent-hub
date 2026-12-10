@@ -6,6 +6,7 @@
 package relay
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,6 +96,9 @@ type Relay struct {
 	PingEvery time.Duration
 	// FilesTimeout is how long a files request waits for agent-host.
 	FilesTimeout time.Duration
+	// OnTurnEnd, if set, is told how each turn the SDK reported ended:
+	// status is a store.Turn* status, apiError the result's api_error_type.
+	OnTurnEnd func(threadID int64, status, apiError string)
 
 	mu    sync.Mutex
 	conns map[int64]*conn
@@ -399,12 +403,15 @@ func (c *conn) permissionRequest(ctx context.Context, f up) error {
 
 // sdkHead is the part of an SDK message the relay reads.
 type sdkHead struct {
-	Type    string          `json:"type"`
-	Subtype string          `json:"subtype"`
-	UUID    string          `json:"uuid"`
-	IsError bool            `json:"is_error"`
-	Usage   json.RawMessage `json:"usage"`
-	Errors  []string        `json:"errors"`
+	Type    string `json:"type"`
+	Subtype string `json:"subtype"`
+	UUID    string `json:"uuid"`
+	IsError bool   `json:"is_error"`
+	// APIError is the API's error type when the turn ended on one, such as
+	// rate_limit_error.
+	APIError string          `json:"api_error_type"`
+	Usage    json.RawMessage `json:"usage"`
+	Errors   []string        `json:"errors"`
 }
 
 func (c *conn) sdk(ctx context.Context, f up) error {
@@ -434,10 +441,19 @@ func (c *conn) sdk(ctx context.Context, f up) error {
 		switch {
 		case c.takeInterrupted():
 			status = store.TurnInterrupted
-		case head.Subtype != "success" || head.IsError:
+		case head.Subtype != "success":
 			status, reason = store.TurnFailed, strings.Join(append([]string{head.Subtype}, head.Errors...), ": ")
+		case head.IsError:
+			// The SDK says success when an API error ended the turn.
+			status, reason = store.TurnFailed, cmp.Or(head.APIError, "error")
 		}
-		return c.endTurn(ctx, status, head.Usage, reason)
+		if err := c.endTurn(ctx, status, head.Usage, reason); err != nil {
+			return err
+		}
+		if c.r.OnTurnEnd != nil {
+			c.r.OnTurnEnd(c.sess.ThreadID, status, head.APIError)
+		}
+		return nil
 	}
 	return nil
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/jcwearn/agent-hub/internal/broker"
 	"github.com/jcwearn/agent-hub/internal/github"
 	"github.com/jcwearn/agent-hub/internal/relay"
+	"github.com/jcwearn/agent-hub/internal/resume"
 	"github.com/jcwearn/agent-hub/internal/sessions"
 	"github.com/jcwearn/agent-hub/internal/store"
 	"github.com/jcwearn/agent-hub/internal/store/storetest"
@@ -1131,4 +1132,77 @@ func TestOpenPRs(t *testing.T) {
 	if p := byNum[7]; !p.Draft || p.ThreadID != other.ID || p.ThreadTitle != "Other work" {
 		t.Errorf("#7 = %+v", p)
 	}
+}
+
+func TestResumeAfterUsageLimit(t *testing.T) {
+	r := newChatRig(t)
+	ctx := t.Context()
+	res := &resume.Resumer{Store: r.st, Sessions: r.sessions, Agents: r.relay, Publish: r.chat.Broker.PublishEvent,
+		LimitedUntil: func() time.Time { return time.Time{} }}
+	r.relay.OnTurnEnd = res.TurnEnded
+	r.chat.Resume = res
+	if _, err := r.sessions.Ensure(ctx, r.thread.ID, "me"); err != nil {
+		t.Fatal(err)
+	}
+	h := r.connect(t, 0)
+	live := r.subscribe(t, "")
+
+	limit := func() store.ResumePlan {
+		t.Helper()
+		h.sdk(t, `{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"API Error: 429"}]}}`)
+		h.sdk(t, `{"type":"result","subtype":"success","is_error":true,"api_error_type":"rate_limit_error"}`)
+		evs := live.expect(t, store.EventTurnStarted, relay.EventSDK, relay.EventSDK, store.EventTurnEnded, store.EventResumeScheduled)
+		var turn store.Turn
+		_ = json.Unmarshal(evs[3].stored().Payload, &turn)
+		if turn.Status != store.TurnFailed || turn.FailureReason != "rate_limit_error" {
+			t.Errorf("turn = %+v", turn)
+		}
+		var p store.ResumePlan
+		_ = json.Unmarshal(evs[4].stored().Payload, &p)
+		return p
+	}
+
+	p := limit()
+	if p.Attempt != 1 || p.Known || time.Until(p.At) < 4*time.Minute {
+		t.Errorf("plan = %+v, want attempt 1 in about 5 minutes", p)
+	}
+
+	// Resume now: the fixed message goes to the agent.
+	if code, body := r.call(t, http.MethodPost, "/resume", ""); code != http.StatusNoContent {
+		t.Fatalf("resume now = %d %s", code, body)
+	}
+	ev := live.expect(t, store.EventUserMessage)[0].stored()
+	var m store.Message
+	_ = json.Unmarshal(ev.Payload, &m)
+	if m.Text != resume.Text || m.CreatedBy != resume.Actor {
+		t.Errorf("message = %+v", m)
+	}
+	if u := h.read(t); u["type"] != "user" || u["text"] != resume.Text {
+		t.Errorf("frame = %v", u)
+	}
+	if code, _ := r.call(t, http.MethodPost, "/resume", ""); code != http.StatusNotFound {
+		t.Errorf("resume with none pending = %d, want 404", code)
+	}
+
+	// The next limit in a row waits longer; a message from the user cancels it.
+	h.up(t, map[string]any{"type": "delivered", "messageId": m.ID})
+	live.expect(t, store.EventMessageDelivered)
+	if p = limit(); p.Attempt != 2 {
+		t.Errorf("second plan = %+v", p)
+	}
+	r.send(t, "77777777-7777-4777-8777-777777777777", "I'll take it from here")
+	live.expect(t, store.EventUserMessage, store.EventResumeCancelled)
+	if due, _ := r.st.DueResumes(ctx, time.Now().Add(time.Hour)); len(due) != 0 {
+		t.Errorf("due after cancel: %v", due)
+	}
+
+	// Don't resume, from the notice.
+	if u := h.read(t); u["type"] != "user" {
+		t.Fatalf("frame = %v", u)
+	}
+	limit()
+	if code, _ := r.call(t, http.MethodDelete, "/resume", ""); code != http.StatusNoContent {
+		t.Errorf("don't resume = %d", code)
+	}
+	live.expect(t, store.EventResumeCancelled)
 }

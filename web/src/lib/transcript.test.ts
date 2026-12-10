@@ -127,6 +127,41 @@ describe('transcript', () => {
     ])
   })
 
+  it('shows a pending resume until the next turn, a cancel or giving up', () => {
+    seq = 0
+    const at = '2026-12-10T21:05:00Z'
+    const scheduled = fold(
+      ev('turn_ended', { id: 1, status: 'failed', failureReason: 'rate_limit_error' }),
+      ev('resume_scheduled', { at, attempt: 1, known: false }),
+      ev('resume_scheduled', { at, attempt: 1, known: true }),
+    )
+    expect(scheduled.items.filter((i) => i.kind === 'resume')).toEqual([
+      { kind: 'resume', key: 3, at, attempt: 1, known: true },
+    ])
+    seq = 0
+    const resumed = fold(
+      ev('resume_scheduled', { at, attempt: 1, known: true }),
+      ev('turn_started', { id: 2, startedBy: 'user' }),
+    )
+    expect(resumed.items.some((i) => i.kind === 'resume')).toBe(false)
+    seq = 0
+    const cancelled = fold(ev('resume_scheduled', { at, attempt: 2 }), ev('resume_cancelled', {}))
+    expect(cancelled.items).toEqual([])
+    seq = 0
+    const gaveUp = fold(
+      ev('resume_scheduled', { at, attempt: 8 }),
+      ev('resume_gave_up', { attempts: 8 }),
+    )
+    expect(gaveUp.items).toEqual([
+      {
+        kind: 'notice',
+        key: 'n2',
+        text: 'Stopped resuming after 8 usage limits in a row. Send a message to carry on.',
+        error: true,
+      },
+    ])
+  })
+
   it('pairs tool calls with their results', () => {
     seq = 0
     const t = fold(

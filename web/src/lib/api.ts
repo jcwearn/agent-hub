@@ -173,6 +173,14 @@ export async function openPRs(): Promise<OpenPR[]> {
   return (await request<{ prs: OpenPR[] }>('GET', '/api/prs')).prs
 }
 
+export function resumeNow(threadId: number): Promise<void> {
+  return command('POST', `/api/threads/${threadId}/resume`)
+}
+
+export function dontResume(threadId: number): Promise<void> {
+  return command('DELETE', `/api/threads/${threadId}/resume`)
+}
+
 export function interrupt(threadId: number): Promise<void> {
   return command('POST', `/api/threads/${threadId}/interrupt`)
 }

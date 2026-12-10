@@ -39,6 +39,7 @@ type ChatStore interface {
 	AddThreadRepos(ctx context.Context, threadID int64, repos []string, by string) ([]string, error)
 	ThreadRepos(ctx context.Context, threadID int64) ([]string, error)
 	ThreadAgentRefs(ctx context.Context, threadID int64) ([]store.AgentRef, error)
+	RecentAgentRefs(ctx context.Context, since time.Duration) ([]store.ThreadRef, error)
 }
 
 // PRs finds the pull request from a branch.
@@ -117,6 +118,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 		mux.HandleFunc(pattern, s.withChat(h))
 	}
 	mux.HandleFunc("GET /api/repos", s.listRepos)
+	mux.HandleFunc("GET /api/prs", s.openPRs)
 }
 
 // listRepos lists the repos a message can name: those the GitHub App is

@@ -109,3 +109,66 @@ func (s *Server) threadRepos(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"repos": repos})
 }
+
+const (
+	// reviewWindow is how recently a thread must have been active for its
+	// pull requests to be listed for review.
+	reviewWindow = 30 * 24 * time.Hour
+	// prLookups is how many branches are looked up on GitHub at once.
+	prLookups = 8
+)
+
+type openPR struct {
+	github.PR
+	Repo        string `json:"repo"`
+	Branch      string `json:"branch"`
+	ThreadID    int64  `json:"threadId"`
+	ThreadTitle string `json:"threadTitle"`
+}
+
+// openPRs lists the open pull requests from the agent/ branches of recently
+// active threads, newest thread first: the PRs waiting on a review.
+func (s *Server) openPRs(w http.ResponseWriter, r *http.Request) {
+	prs := []openPR{}
+	chat := s.opts.Chat
+	if chat == nil || chat.PRs == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"prs": prs})
+		return
+	}
+	refs, err := chat.Store.RecentAgentRefs(r.Context(), reviewWindow)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	found := make([]*github.PR, len(refs))
+	sem := make(chan struct{}, prLookups)
+	var wg sync.WaitGroup
+	for i, ref := range refs {
+		repo := ref.Repo
+		if chat.Repos != nil {
+			if rp, ok := chat.Repos.Resolve(repo); ok {
+				repo = rp.FullName
+			}
+		}
+		refs[i].Repo = repo
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			pr, err := chat.prs.get(r.Context(), chat.PRs, repo, strings.TrimPrefix(ref.Ref, "refs/heads/"))
+			if err != nil {
+				slog.Warn("look up a branch's pull request", "repo", repo, "ref", ref.Ref, "err", err)
+			}
+			found[i] = pr
+		})
+	}
+	wg.Wait()
+	for i, pr := range found {
+		if pr == nil || pr.State != "open" {
+			continue
+		}
+		ref := refs[i]
+		prs = append(prs, openPR{PR: *pr, Repo: ref.Repo, Branch: strings.TrimPrefix(ref.Ref, "refs/heads/"),
+			ThreadID: ref.ThreadID, ThreadTitle: ref.ThreadTitle})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"prs": prs})
+}

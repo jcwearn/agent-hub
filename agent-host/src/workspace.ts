@@ -162,6 +162,9 @@ export class Workspace {
       "This thread's repos are checked out here, each in its own directory. Work inside a repo's " +
         'directory. To work in another repo, use the checkout_repo tool.',
       '',
+      'When you open or update a pull request, end your final message with its URL, so the ' +
+        'person reviewing it can open it from the thread.',
+      '',
       ...ready.map((r) => `- \`${r.dir}/\`: ${r.repo}`),
     ]
     for (const r of ready) {

@@ -163,7 +163,8 @@ func (c *Client) RefSHA(ctx context.Context, repo, ref string) (string, error) {
 
 // PR is a pull request, as a thread's repo chips show it.
 type PR struct {
-	Number int `json:"number"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
 	// State is open, closed or merged.
 	State string `json:"state"`
 	Draft bool   `json:"draft"`
@@ -183,6 +184,7 @@ func (c *Client) BranchPR(ctx context.Context, repo, branch string) (*PR, error)
 	}
 	var pulls []struct {
 		Number   int     `json:"number"`
+		Title    string  `json:"title"`
 		State    string  `json:"state"`
 		Draft    bool    `json:"draft"`
 		HTMLURL  string  `json:"html_url"`
@@ -196,7 +198,7 @@ func (c *Client) BranchPR(ctx context.Context, repo, branch string) (*PR, error)
 		return nil, nil
 	}
 	p := pulls[0]
-	pr := &PR{Number: p.Number, State: p.State, Draft: p.Draft, URL: p.HTMLURL}
+	pr := &PR{Number: p.Number, Title: p.Title, State: p.State, Draft: p.Draft, URL: p.HTMLURL}
 	if p.MergedAt != nil {
 		pr.State = "merged"
 	}

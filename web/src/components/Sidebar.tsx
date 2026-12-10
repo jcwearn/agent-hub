@@ -2,6 +2,7 @@ import { NavLink } from 'react-router'
 import { Plus } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { ReviewList } from '@/components/ReviewList'
 import type { Thread } from '@/lib/api'
 import { Tooltip } from '@/components/ui/tooltip'
 import { dayOf, relativeTime, type Day } from '@/lib/time'
@@ -34,6 +35,7 @@ export function Sidebar({ threads, user, creating, onCreate, onNavigate }: Sideb
         </Button>
       </div>
       <nav aria-label="Threads" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        <ReviewList onNavigate={onNavigate} />
         {threads === null ? (
           <p className="px-2 py-1 text-sm text-muted-foreground">Loading…</p>
         ) : threads.length === 0 ? (

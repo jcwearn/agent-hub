@@ -10,7 +10,7 @@
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
 | 4. Claude Code parity | Complete | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance and phone re-check passed 2026-12-08; 0.25.0 deployed (k3s-cluster #1325) |
 | 5. UI/UX | Complete | 2026-12-08 | 5.0–5.6 (#42–#48, 0.31.0) and the polish pass 5.7–5.10 (#49–#53, 0.35.0), deployed via k3s-cluster #1326 and #1327 |
-| 6. Secret handoff | In Progress | 2026-12-10 | 6.0–6.2 merged (#55, #63, #67, #70); 6.3 (SecretCard) in review |
+| 6. Secret handoff | In Progress | 2026-12-10 | 6.0–6.3 merged (#55, #63, #67, #70, #71); 6.4 (merge watch) in review; then K1 |
 | 7. Audit and notifications | Not Started | — | — |
 | 8. Multi-agent orchestration | Not Started | — | — |
 
@@ -1214,3 +1214,16 @@
     - `quoted` and `fieldName` in `check.go`.
   - Screenshots: this image has no Chrome. Playwright's Chromium is downloaded to `~/.cache/ms-playwright`, but it can't run without system libraries (libglib and 23 others), and there is no root.
   - Next: 6.4 (merge watch and `SecretSynced`), comparing the merged file with `checked_commit`.
+  - #71's screenshots are still owed: the PR body says they're pending until a browser runs in the session image.
+- 2026-12-10: 6.4 (merge watch).
+  - Planned with the adversarial pass and a fresh review (plan.md 6.4, "As built"). The review found the fake-merge path (retargeting the PR's base), so only merges into the default branch count.
+  - The owner approved ending the watch by age (30 days after Created) instead of on a closed PR.
+  - Code:
+    - `internal/secretwatch` (`Watcher`, wired in `startSessions` when the GitHub App is on);
+    - `github.Client.MergedPR`;
+    - store `WatchedSecrets` and `NotifySecretSynced`, and event `secret_synced` (the SPA ignores it; the card stays folded as Created).
+  - No migration (the 0015 columns cover it). No new env var.
+  - Next: K1 in k3s-cluster after the release:
+    - pin both image digests;
+    - add optional `BITWARDEN_VAULT_URL`;
+    - teach `/add-secret` and CLAUDE.md the `request_secret` flow (draft PR, call `request_secret`, leave draft after Created, confirm SecretSynced after the merge message).

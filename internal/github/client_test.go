@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newClient(t *testing.T, extra http.HandlerFunc) (*Client, *harness) {
@@ -139,6 +140,39 @@ func TestBranchPR(t *testing.T) {
 	}
 	if pr, err := c.BranchPR(t.Context(), "octo/Repo-0", "agent/none"); err != nil || pr != nil {
 		t.Errorf("none = %+v, %v", pr, err)
+	}
+}
+
+func TestMergedPR(t *testing.T) {
+	c, _ := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/repos/octo/Repo-0/pulls" || q.Get("state") != "closed" || q.Get("base") != "main" || q.Get("per_page") != "30" {
+			http.NotFound(w, r)
+			return
+		}
+		switch q.Get("head") {
+		case "octo:agent/demo":
+			// Newest first: a closed, unmerged follow-up; a PR GitHub calls
+			// merged into another base; the real merge; an older merge.
+			_, _ = w.Write([]byte(`[
+				{"number":9,"merged_at":null,"base":{"ref":"main"}},
+				{"number":8,"merged_at":"2026-12-09T00:00:00Z","merge_commit_sha":"x","base":{"ref":"agent/decoy"}},
+				{"number":7,"merged_at":"2026-12-05T00:00:00Z","merge_commit_sha":"m7","base":{"ref":"main"}},
+				{"number":2,"merged_at":"2026-11-01T00:00:00Z","merge_commit_sha":"m2","base":{"ref":"main"}}]`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	})
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	m, err := c.MergedPR(t.Context(), "octo/Repo-0", "agent/demo", "main", since)
+	if err != nil || m == nil || m.Number != 7 || m.MergeCommit != "m7" || !m.MergedAt.Equal(time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("merged = %+v, %v", m, err)
+	}
+	if m, err := c.MergedPR(t.Context(), "octo/Repo-0", "agent/demo", "main", since.AddDate(0, 1, 0)); err != nil || m != nil {
+		t.Errorf("merged before since = %+v, %v", m, err)
+	}
+	if m, err := c.MergedPR(t.Context(), "octo/Repo-0", "agent/none", "main", since); err != nil || m != nil {
+		t.Errorf("none = %+v, %v", m, err)
 	}
 }
 

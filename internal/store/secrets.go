@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -26,6 +27,8 @@ const MaxOpenSecrets = 3
 const (
 	EventSecretRequest  = "secret_request"
 	EventSecretDecision = "secret_decision"
+	// EventSecretSynced is the merge watch telling the agent its PR merged.
+	EventSecretSynced = "secret_synced"
 )
 
 // Secret card states.
@@ -34,6 +37,9 @@ const (
 	SecretPending       = "pending"
 	SecretCreated       = "created"
 	SecretDeclined      = "declined"
+	// SecretSyncedNotified is a created card whose PR merged, and whose
+	// agent was told to confirm the ExternalSecret synced.
+	SecretSyncedNotified = "synced_notified"
 )
 
 // Answers to a secret card. "created", the answer that the values exist,
@@ -85,18 +91,21 @@ type SecretRequest struct {
 	MessageID     *int64      `json:"messageId,omitempty"`
 	ApprovedBy    string      `json:"approvedBy,omitempty"`
 	DecidedBy     string      `json:"decidedBy,omitempty"`
+	// CreatedAt is when the card was raised. Left out of the JSON, so event
+	// payloads are as before.
+	CreatedAt time.Time `json:"-"`
 }
 
 const secretColumns = `id, thread_id, request_id, repo, branch, path, namespace, names, commit_sha, merge_base,
 	main_commit, digest, checked_commit, keys, status, coalesce(reason, ''), message_id, coalesce(approved_by, ''),
-	coalesce(decided_by, '')`
+	coalesce(decided_by, ''), created_at`
 
 func scanSecret(row pgx.Row) (SecretRequest, error) {
 	var r SecretRequest
 	var names, keys []byte
 	err := row.Scan(&r.ID, &r.ThreadID, &r.RequestID, &r.Repo, &r.Branch, &r.Path, &r.Namespace, &names, &r.Commit,
 		&r.MergeBase, &r.MainCommit, &r.Digest, &r.CheckedCommit, &keys, &r.Status, &r.Reason, &r.MessageID,
-		&r.ApprovedBy, &r.DecidedBy)
+		&r.ApprovedBy, &r.DecidedBy, &r.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, ErrNotFound
 	}
@@ -254,6 +263,79 @@ func (s *Store) DecideSecretRequest(ctx context.Context, threadID int64, request
 	})
 	if err != nil {
 		return SecretRequest{}, nil, nil, err
+	}
+	return r, msg, events, nil
+}
+
+// WatchedSecrets returns the created cards decided at or after since, newest
+// first: the ones the merge watch looks for a merged PR for.
+func (s *Store) WatchedSecrets(ctx context.Context, since time.Time) ([]SecretRequest, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+secretColumns+` FROM secret_requests
+		WHERE status = 'created' AND decided_at >= $1 ORDER BY id DESC`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SecretRequest
+	for rows.Next() {
+		r, err := scanSecret(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// NotifySecretSynced moves a created card to synced_notified, records the
+// PR, queues text to the agent as by, and appends a secret_synced event, in
+// one transaction: a card is notified once, however often it is asked. It
+// returns the card, the message and the events appended, in seq order. A
+// card in another state gets ErrSecretState; an unknown one, ErrNotFound.
+func (s *Store) NotifySecretSynced(ctx context.Context, threadID int64, requestID string, pr int, changed bool,
+	text, by string) (SecretRequest, Message, []Event, error) {
+	var (
+		r      SecretRequest
+		msg    Message
+		events []Event
+	)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		r, err = scanSecret(tx.QueryRow(ctx, `UPDATE secret_requests SET status = 'synced_notified', pr_number = $3
+			WHERE thread_id = $1 AND request_id = $2 AND status = 'created'
+			RETURNING `+secretColumns, threadID, requestID, pr))
+		if errors.Is(err, ErrNotFound) {
+			var exists bool
+			if tx.QueryRow(ctx, `SELECT true FROM secret_requests WHERE thread_id = $1 AND request_id = $2`,
+				threadID, requestID).Scan(&exists) == nil {
+				return ErrSecretState
+			}
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var clientID string
+		if err := tx.QueryRow(ctx, `SELECT gen_random_uuid()::text`).Scan(&clientID); err != nil {
+			return err
+		}
+		m, ev, err := insertMessage(ctx, tx, threadID, clientID, text, by, nil)
+		if err != nil {
+			return err
+		}
+		msg = m
+		events = append(events, *ev)
+		synced, err := appendStoreEvent(ctx, tx, threadID, EventSecretSynced, map[string]any{
+			"id": r.RequestID, "status": r.Status, "prNumber": pr, "messageId": m.ID, "changed": changed,
+		})
+		if err != nil {
+			return err
+		}
+		events = append(events, synced)
+		return nil
+	})
+	if err != nil {
+		return SecretRequest{}, Message{}, nil, err
 	}
 	return r, msg, events, nil
 }

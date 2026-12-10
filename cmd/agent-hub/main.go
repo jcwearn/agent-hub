@@ -34,6 +34,7 @@ import (
 	"github.com/jcwearn/agent-hub/internal/relay"
 	"github.com/jcwearn/agent-hub/internal/resume"
 	"github.com/jcwearn/agent-hub/internal/secrets"
+	"github.com/jcwearn/agent-hub/internal/secretwatch"
 	"github.com/jcwearn/agent-hub/internal/server"
 	"github.com/jcwearn/agent-hub/internal/sessions"
 	"github.com/jcwearn/agent-hub/internal/store"
@@ -197,6 +198,11 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 		checker := &secrets.Checker{Source: gh, Owners: st, Repo: repo}
 		mux.Handle("POST /session/secrets", relay.RequestSecret(st, checker, b.PublishEvent))
 		chat.Secrets = checker
+		watch := &secretwatch.Watcher{Store: st, GitHub: gh, Sessions: mgr, Agents: rel, Publish: b.PublishEvent}
+		g.Go(func() error {
+			watch.Run(ctx)
+			return nil
+		})
 		slog.Info("secret cards on", "repo", repo)
 	}
 	return chat, sessions.Authenticate(st, mgr.Heartbeat, mux), nil

@@ -2,7 +2,7 @@
 // events always give the same transcript, so a reload (a replay from seq 0)
 // and a live session end up identical.
 
-import type { Attachment } from './api'
+import { isImage, type Attachment } from './api'
 
 /** A stored event, as GET /api/threads/{id}/events sends it. */
 export interface StoredEvent {
@@ -111,7 +111,16 @@ export interface Decision {
 export interface ToolResult {
   text: string
   isError: boolean
+  /** attach_screenshot's images; other tools' images stay "[image]". */
+  images?: ToolImage[]
 }
+
+export interface ToolImage {
+  mediaType: string
+  data: string
+}
+
+export const screenshotTool = 'mcp__agent-hub__attach_screenshot'
 
 export interface Task {
   id: string
@@ -589,9 +598,11 @@ function sdk(t: Transcript, seq: number, m: Obj) {
         if (b.type !== 'tool_result') continue
         const result: ToolResult = { text: resultText(b.content), isError: b.is_error === true }
         setItems(t, (items) =>
-          items.map((it) =>
-            it.kind === 'tool' && it.id === b.tool_use_id ? { ...it, result } : it,
-          ),
+          items.map((it) => {
+            if (it.kind !== 'tool' || it.id !== b.tool_use_id) return it
+            const images = it.name === screenshotTool ? resultImages(b.content) : []
+            return { ...it, result: images.length ? { ...result, images } : result }
+          }),
         )
       }
       break
@@ -663,6 +674,24 @@ function resultText(content: unknown): string {
     })
     .filter(Boolean)
     .join('\n')
+}
+
+/** The images agent-host's attach_screenshot sent: base64 of one of the four
+ * image types (no SVG), and no bigger than agent-host allows. */
+const maxScreenshotBase64 = Math.ceil(3_750_000 / 3) * 4
+
+function resultImages(content: unknown): ToolImage[] {
+  if (!Array.isArray(content)) return []
+  return content.flatMap((b) => {
+    const o = obj(b)
+    const src = obj(o.source)
+    const mediaType = str(src.media_type)
+    const data = str(src.data)
+    if (o.type !== 'image' || src.type !== 'base64' || !mediaType || !data) return []
+    if (!isImage(mediaType) || data.length > maxScreenshotBase64) return []
+    if (!/^[A-Za-z0-9+/]+=*$/.test(data)) return []
+    return [{ mediaType, data }]
+  })
 }
 
 function approvalSummaries(v: unknown): string[] | undefined {

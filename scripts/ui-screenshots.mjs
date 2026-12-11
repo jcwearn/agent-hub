@@ -44,8 +44,14 @@ const server = await createServer({
 })
 await server.listen()
 const base = server.resolvedUrls.local[0]
+// In a session pod the image ships Playwright's own headless shell; /dev/shm
+// there is the default 64 MB, too small for Chromium.
 const browser = await chromium.launch(
-  process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  process.env.CHROME_PATH
+    ? { executablePath: process.env.CHROME_PATH }
+    : process.env.PLAYWRIGHT_BROWSERS_PATH
+      ? { args: ['--disable-dev-shm-usage'] }
+      : { channel: 'chrome' },
 )
 
 try {

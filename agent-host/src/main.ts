@@ -88,6 +88,7 @@ const host: Host = new Host({
         checkout: (repos) => host.checkout(repos),
       },
       raiseSecret,
+      workspace,
     ),
   }),
   startIn: (repoDirs) => {

@@ -74,6 +74,14 @@ RUN apt-get update \
       python3 python3-pip python3-venv \
  && rm -rf /var/lib/apt/lists/*
 
+# Chromium's headless shell and its system libraries, for `make screenshots`.
+# An early layer, so code changes don't re-pull it. The version must match
+# playwright-core in the root package.json (src/screenshot.test.ts checks).
+ARG PLAYWRIGHT_VERSION=1.65.2
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN npx -y playwright-core@${PLAYWRIGHT_VERSION} install --with-deps --only-shell chromium \
+ && rm -rf /var/lib/apt/lists/* /root/.npm
+
 COPY --from=tools /usr/local/bin/gh /usr/local/bin/kubectl /usr/local/bin/kustomize /usr/local/bin/
 COPY --from=go /usr/local/go /usr/local/go
 COPY --from=flux /usr/local/bin/flux /usr/local/bin/flux

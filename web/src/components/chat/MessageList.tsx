@@ -172,6 +172,7 @@ function Entry({ threadId, item, usage }: { threadId: number; item: Item; usage?
     case 'text':
       return <Prose text={item.text} />
     case 'tool':
+      if (item.result?.images?.length) return <Screenshots item={item} />
       return <ToolCard name={item.name} input={item.input} result={item.result} />
     case 'permission':
       switch (item.toolName) {
@@ -238,6 +239,25 @@ function Notice({ error, children }: { error?: boolean; children: React.ReactNod
       {error && <CircleAlert className="mt-px size-4 shrink-0" aria-hidden />}
       <span>{children}</span>
     </p>
+  )
+}
+
+/** attach_screenshot's images, from the tool result itself. */
+function Screenshots({ item }: { item: ToolItem }) {
+  const path = typeof item.input.path === 'string' ? item.input.path : 'Screenshot'
+  return (
+    <figure className="flex flex-col gap-1">
+      {item.result!.images!.map((img, i) => (
+        <img
+          key={i}
+          src={`data:${img.mediaType};base64,${img.data}`}
+          alt={path}
+          loading="lazy"
+          className="max-h-96 w-fit max-w-full rounded border object-contain"
+        />
+      ))}
+      <figcaption className="text-xs text-muted-foreground">{path}</figcaption>
+    </figure>
   )
 }
 

@@ -4,7 +4,7 @@
 #
 # Base images are pinned by digest; Renovate bumps them.
 
-FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS web
+FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS web
 
 WORKDIR /src
 
@@ -15,7 +15,7 @@ COPY tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts ./
 COPY web/ web/
 RUN npm run build
 
-FROM golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
+FROM golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
 
 WORKDIR /src
 

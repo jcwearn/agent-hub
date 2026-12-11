@@ -41,6 +41,7 @@ type ChatStore interface {
 	DecideSecretRequest(ctx context.Context, threadID int64, requestID, response, reason, checked, by string,
 		compose func(store.SecretRequest) string) (store.SecretRequest, *store.Message, []store.Event, error)
 	Audit(ctx context.Context, e store.AuditEvent) (store.AuditEvent, error)
+	AppendEvent(ctx context.Context, threadID int64, turnID *int64, kind string, payload json.RawMessage) (store.Event, error)
 	AddThreadRepos(ctx context.Context, threadID int64, repos []string, by string) ([]string, error)
 	ThreadRepos(ctx context.Context, threadID int64) ([]string, error)
 	ThreadAgentRefs(ctx context.Context, threadID int64) ([]store.AgentRef, error)
@@ -70,6 +71,7 @@ type Agents interface {
 	SendUser(ctx context.Context, threadID int64, m store.Message) error
 	Checkout(ctx context.Context, threadID int64, repos []string) error
 	Interrupt(ctx context.Context, threadID int64) error
+	NewSession(ctx context.Context, threadID int64) error
 	StopTask(ctx context.Context, threadID int64, taskID string) error
 	SetModel(ctx context.Context, threadID int64, model string) error
 	SetMode(ctx context.Context, threadID int64, mode string) error
@@ -115,6 +117,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	routes := map[string]http.HandlerFunc{
 		"POST /api/threads/{id}/messages":                  s.postMessage,
 		"POST /api/threads/{id}/interrupt":                 s.interrupt,
+		"POST /api/threads/{id}/session/new":               s.newSession,
 		"POST /api/threads/{id}/tasks/{taskId}/stop":       s.stopTask,
 		"PATCH /api/threads/{id}/model":                    s.setModel,
 		"PATCH /api/threads/{id}/mode":                     s.setMode,
@@ -483,6 +486,25 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 		writeAgentError(w, r, err)
 		return
 	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// newSession has the live session start over without resume. The transcript,
+// workspace and pull requests stay; a divider marks where the new one starts.
+func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
+	id := s.chatID(r)
+	s.cancelResume(r, id)
+	if err := s.opts.Chat.Agents.NewSession(r.Context(), id); err != nil {
+		writeAgentError(w, r, err)
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{"state": "new", "by": userFrom(r.Context())})
+	ev, err := s.opts.Chat.Store.AppendEvent(r.Context(), id, nil, sessions.EventSession, payload)
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	s.opts.Chat.Broker.PublishEvent(ev)
 	w.WriteHeader(http.StatusNoContent)
 }
 

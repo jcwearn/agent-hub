@@ -705,6 +705,34 @@ test('a checkout holds messages back, then restarts the query with resume to loa
   await done
 })
 
+test('a new_session frame forgets the session and starts the next query without resume', async () => {
+  let cleared = 0
+  const { fake, host, saved, done } = harness('sess-0', undefined, {
+    clearSessionId: () => cleared++,
+  })
+  fake.emit({ type: 'system', subtype: 'init', session_id: 'sess-1', permissionMode: 'default' })
+  await tick()
+  assert.equal(fake.started[0].resume, 'sess-0')
+
+  await host.handle({ type: 'new_session' })
+  await host.handle({ type: 'user', messageId: 1, text: 'the plan' })
+  assert.equal(cleared, 1)
+  assert.deepEqual(fake.calls, ['close'])
+
+  // The queued message reaches the new query, which resumes nothing.
+  const next = await fake.prompt.next()
+  assert.equal(content(next), 'the plan')
+  assert.equal(fake.started.length, 2)
+  assert.equal(fake.started[1].resume, undefined)
+  assert.equal(fake.started[1].cwd, '/workspace')
+
+  fake.emit({ type: 'system', subtype: 'init', session_id: 'sess-2', permissionMode: 'default' })
+  await tick()
+  assert.deepEqual(saved, ['sess-1', 'sess-2'])
+  fake.end()
+  await done
+})
+
 test('a restart waits for the turn and background tasks to finish', async () => {
   const ws = fakeWorkspace()
   const { fake, host, done } = harness(undefined, undefined, { workspace: ws })

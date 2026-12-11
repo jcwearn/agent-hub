@@ -29,7 +29,7 @@ export type Item =
   | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; result?: ToolResult }
   | { kind: 'turn'; id: number; startedBy: 'agent' }
   | { kind: 'turn_end'; id: number; status: 'interrupted' | 'failed'; reason?: string }
-  | { kind: 'session'; key: number; state: 'stopped' | 'crashed'; reason?: string }
+  | { kind: 'session'; key: number; state: 'stopped' | 'crashed' | 'new'; reason?: string }
   | {
       kind: 'permission'
       id: string
@@ -526,6 +526,11 @@ function session(t: Transcript, seq: number, p: Obj) {
     t.tasks = []
     expirePermissions(t)
     setItems(t, (items) => [...items, { kind: 'session', key: seq, state, reason: str(p.reason) }])
+  } else if (state === 'new') {
+    // A fresh session starts from its baseline context; spend and cache
+    // totals are the thread's and carry on.
+    t.usage = { ...t.usage, context: undefined }
+    setItems(t, (items) => [...items, { kind: 'session', key: seq, state }])
   }
 }
 

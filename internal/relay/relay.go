@@ -674,6 +674,12 @@ func (r *Relay) Interrupt(ctx context.Context, threadID int64) error {
 	return c.write(ctx, interruptFrame{Type: "interrupt"})
 }
 
+// NewSession has the thread's agent-host drop its session: the next query
+// starts a new one, cutting off any running turn.
+func (r *Relay) NewSession(ctx context.Context, threadID int64) error {
+	return r.send(ctx, threadID, newSessionFrame{Type: "new_session"})
+}
+
 // StopTask stops one of the thread's background tasks.
 func (r *Relay) StopTask(ctx context.Context, threadID int64, taskID string) error {
 	return r.send(ctx, threadID, stopTaskFrame{Type: "stop_task", TaskID: taskID})

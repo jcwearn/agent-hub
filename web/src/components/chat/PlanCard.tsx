@@ -1,24 +1,60 @@
 import { useState } from 'react'
 import { ClipboardList } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { decidePermission, newSession, sendMessage, setMode, type Mode } from '@/lib/api'
+import type { Usage } from '@/lib/transcript'
 import { cn } from '@/lib/utils'
 import { CardFrame, Footer, type Permission } from './PermissionCard'
 import { Prose } from './Prose'
-import { isLong, planText } from './cards'
+import { FRESH_AT, FRESH_DENY, freshMessage, isLong, planText } from './cards'
 import { useDecision } from './decision'
 
 /** Plan approval, as in Claude Code: approve (staying in the default mode,
  * where edits ask), approve and auto-accept edits, or keep planning with
  * feedback. A reply typed in the composer while this is open counts as
- * keep planning too (ChatView). */
-export function PlanCard({ threadId, item }: { threadId: number; item: Permission }) {
-  const { sending, error, decide } = useDecision(threadId, item.id)
+ * keep planning too (ChatView). A checkbox starts the approved work in a
+ * fresh session, which begins with the plan; it is ticked by default once the
+ * context is FRESH_AT full. */
+export function PlanCard({
+  threadId,
+  item,
+  usage,
+}: {
+  threadId: number
+  item: Permission
+  usage?: Usage
+}) {
+  const { sending: deciding, error: decideError, decide } = useDecision(threadId, item.id)
+  const [starting, setStarting] = useState(false)
+  const [freshError, setFreshError] = useState<string | null>(null)
+  const sending = deciding || starting
+  const error = decideError ?? freshError
+  const full = !!usage?.context && !!usage.window && usage.context / usage.window >= FRESH_AT
+  // null follows the context until the box is clicked.
+  const [pick, setPick] = useState<boolean | null>(null)
+  const fresh = pick ?? full
   const [feedback, setFeedback] = useState<string | null>(null)
   const [all, setAll] = useState(false)
   const open = !item.decision && !item.expired
   const d = item.decision
   const text = planText(item.input)
   const long = isLong(text)
+  // End the planning session's turn, leave plan mode, then start over with
+  // the plan as the first message.
+  const approveFresh = async (mode: Mode) => {
+    setStarting(true)
+    setFreshError(null)
+    try {
+      await decidePermission(threadId, item.id, { allow: false, message: FRESH_DENY })
+      await setMode(threadId, mode)
+      await newSession(threadId)
+      await sendMessage(threadId, crypto.randomUUID(), freshMessage(text))
+    } catch (err) {
+      setFreshError(err instanceof Error ? err.message : String(err))
+      setStarting(false)
+    }
+  }
+  const approve = (mode: Mode) => (fresh ? approveFresh(mode) : decide({ allow: true, mode }))
   const done = (
     <>
       <ClipboardList className="size-4 shrink-0" aria-hidden />
@@ -30,7 +66,9 @@ export function PlanCard({ threadId, item }: { threadId: number; item: Permissio
               : d.mode === 'acceptEdits'
                 ? 'Plan approved, auto-accepting edits'
                 : 'Plan approved'
-            : `Kept planning${d.message ? `: ${d.message}` : ''}`
+            : d.message === FRESH_DENY
+              ? 'Plan approved in a new session'
+              : `Kept planning${d.message ? `: ${d.message}` : ''}`
           : 'Plan (no longer waiting)'}
         {d?.by && ` (${d.by})`}
       </span>
@@ -65,34 +103,45 @@ export function PlanCard({ threadId, item }: { threadId: number; item: Permissio
         </button>
       )}
       {open && feedback === null && (
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            disabled={sending}
-            onClick={() => decide({ allow: true, mode: 'auto' })}
-          >
-            Approve in auto mode
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={sending}
-            onClick={() => decide({ allow: true, mode: 'acceptEdits' })}
-          >
-            Approve and auto-accept edits
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={sending}
-            onClick={() => decide({ allow: true, mode: 'default' })}
-          >
-            Approve
-          </Button>
-          <Button size="sm" variant="outline" disabled={sending} onClick={() => setFeedback('')}>
-            Keep planning
-          </Button>
-        </div>
+        <>
+          <label className="mt-3 flex w-fit items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="size-4 accent-primary"
+              checked={fresh}
+              disabled={sending}
+              onChange={(e) => setPick(e.target.checked)}
+            />
+            Start in a fresh session
+            {full && (
+              <span className="text-xs text-muted-foreground">(context is past half full)</span>
+            )}
+          </label>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" disabled={sending} onClick={() => approve('auto')}>
+              Approve in auto mode
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={sending}
+              onClick={() => approve('acceptEdits')}
+            >
+              Approve and auto-accept edits
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={sending}
+              onClick={() => approve('default')}
+            >
+              Approve
+            </Button>
+            <Button size="sm" variant="outline" disabled={sending} onClick={() => setFeedback('')}>
+              Keep planning
+            </Button>
+          </div>
+        </>
       )}
       {open && feedback !== null && (
         <div className="mt-3">

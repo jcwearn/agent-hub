@@ -45,6 +45,34 @@ describe('SessionHeader', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
+  it('starts a new session from the menu, only while one is live', async () => {
+    const onNewSession = vi.fn().mockResolvedValue(undefined)
+    const { rerender } = render(
+      <SessionHeader
+        session="stopped"
+        rateLimits={{}}
+        usage={none}
+        onStop={vi.fn()}
+        onNewSession={onNewSession}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect(screen.queryByRole('menuitem', { name: 'New session' })).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    rerender(
+      <SessionHeader
+        session="idle"
+        rateLimits={{}}
+        usage={none}
+        onStop={vi.fn()}
+        onNewSession={onNewSession}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'More' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'New session' }))
+    expect(onNewSession).toHaveBeenCalled()
+  })
+
   it('works from the keyboard, and returns focus to the button', async () => {
     const onStop = vi.fn().mockResolvedValue(undefined)
     render(<SessionHeader session="running" rateLimits={{}} usage={none} onStop={onStop} />)

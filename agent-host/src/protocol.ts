@@ -205,6 +205,11 @@ export interface InterruptFrame {
   type: 'interrupt'
 }
 
+/** Drops the saved session: the next query starts a new one. */
+export interface NewSessionFrame {
+  type: 'new_session'
+}
+
 export interface StopTaskFrame {
   type: 'stop_task'
   taskId: string
@@ -253,6 +258,7 @@ export type DownFrame =
   | UserFrame
   | CheckoutFrame
   | InterruptFrame
+  | NewSessionFrame
   | StopTaskFrame
   | SetModelFrame
   | SetModeFrame
@@ -301,6 +307,7 @@ export function parseDown(raw: string): DownFrame {
           (r.repo === undefined || typeof r.repo === 'string')
         )
       case 'interrupt':
+      case 'new_session':
         return true
       case 'stop_task':
         return typeof r.taskId === 'string'

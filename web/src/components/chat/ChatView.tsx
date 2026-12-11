@@ -8,6 +8,7 @@ import {
   setMode,
   setModel,
   stopSession,
+  newSession,
   stopTask,
   DEFAULT_TITLE,
   type Mode,
@@ -140,6 +141,7 @@ export function ChatView({
           rateLimits={transcript.rateLimits}
           usage={transcript.usage}
           onStop={() => stopSession(id)}
+          onNewSession={() => newSession(id)}
           onFiles={() => setFilesOpen(true)}
         />
       </header>
@@ -168,6 +170,7 @@ export function ChatView({
             threadId={id}
             items={transcript.items}
             streaming={transcript.streaming}
+            usage={transcript.usage}
             working={working ? { activity: working, since: transcript.turnStartedAt } : undefined}
           />
         )}

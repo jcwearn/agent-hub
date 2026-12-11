@@ -53,6 +53,8 @@ export interface HostOptions {
   send: (frame: Outgoing) => void
   /** Called with the session id from each init, to persist it for resume. */
   saveSessionId: (id: string) => void
+  /** Forgets the saved session, so a restart of the pod starts a new one. */
+  clearSessionId?: () => void
   /** For a new session: the directory to start in, given the checked-out
    * repos' directories once the first message has arrived. Without it, or
    * when resuming, the session starts in options.cwd. */
@@ -278,7 +280,11 @@ export class Host {
         if (!this.#restarting) throw err
       }
       if (!this.#restarting) return
-      this.#log('restarted the SDK query to load the workspace CLAUDE.md')
+      this.#log(
+        this.#sessionId
+          ? 'restarted the SDK query to load the workspace CLAUDE.md'
+          : 'started a new session',
+      )
     }
   }
 
@@ -336,6 +342,18 @@ export class Host {
     this.#q.close()
   }
 
+  /** Drops the session: the next query starts without resume, in the same
+   * directory, keeping queued messages. A running turn is cut off. */
+  #newSession(): void {
+    this.#sessionId = undefined
+    this.#opts.clearSessionId?.()
+    if (!this.#q || this.#restarting) return
+    this.#restartPending = false
+    this.#restarting = true
+    this.#holds++
+    this.#q.close()
+  }
+
   /** Acts on a frame from the controller. */
   async handle(frame: DownFrame): Promise<void> {
     switch (frame.type) {
@@ -361,6 +379,9 @@ export class Host {
           attachments: frame.attachments ?? [],
         })
         this.#wake?.()
+        return
+      case 'new_session':
+        this.#newSession()
         return
       case 'permission_decision': {
         const resolve = this.#approvals.get(frame.id)

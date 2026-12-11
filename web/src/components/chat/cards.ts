@@ -89,3 +89,19 @@ export function answerText(a: Answer): string {
     .filter(Boolean)
     .join(', ')
 }
+
+/** At this share of the context window, the plan card offers to approve in a
+ * fresh session. */
+export const FRESH_AT = 0.5
+
+/** The deny message that ends the planning session when its plan is approved
+ * in a fresh one; the card shows it as an approval. */
+export const FRESH_DENY = 'Approved; the work continues in a fresh session.'
+
+/** The fresh session's first message: the plan, and where to track progress. */
+export function freshMessage(plan: string): string {
+  const progress = plan.match(/docs\/plans\/[\w.-]+\/progress\.md/)?.[0]
+  return `${plan}\n\n---\nThis plan was approved in a new session. Implement it, and keep ${
+    progress ?? "the plan's progress.md (docs/plans/<plan-name>/progress.md)"
+  } up to date as you go.`
+}

@@ -4,8 +4,8 @@
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
-| 1. Soft delete, restore, purge | In Review | 2026-12-11 | `feat/delete-thread` |
-| 2. Stop stalled sessions | Not Started | — | — |
+| 1. Soft delete, restore, purge | Complete | 2026-12-11 | #86 |
+| 2. Stop stalled sessions | In Review | 2026-12-11 | #87, `SESSION_STALL_TIMEOUT` (1h) |
 
 ## Handoff Notes
 Phase 1 follows the reviewed design in plan.md. Two fresh reviews found no

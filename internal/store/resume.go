@@ -33,7 +33,7 @@ func (s *Store) ScheduleResume(ctx context.Context, threadID int64, maxAttempts 
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var attempt int
 		err := tx.QueryRow(ctx,
-			`UPDATE threads SET resume_attempt = resume_attempt + 1 WHERE id = $1 RETURNING resume_attempt`,
+			`UPDATE threads SET resume_attempt = resume_attempt + 1 WHERE id = $1 AND deleted_at IS NULL RETURNING resume_attempt`,
 			threadID).Scan(&attempt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -66,7 +66,7 @@ func (s *Store) RescheduleResume(ctx context.Context, threadID int64, at time.Ti
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var attempt int
 		err := tx.QueryRow(ctx,
-			`UPDATE threads SET resume_at = $2 WHERE id = $1 AND resume_attempt > 0 RETURNING resume_attempt`,
+			`UPDATE threads SET resume_at = $2 WHERE id = $1 AND resume_attempt > 0 AND deleted_at IS NULL RETURNING resume_attempt`,
 			threadID, at).Scan(&attempt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -85,7 +85,7 @@ func (s *Store) RescheduleResume(ctx context.Context, threadID int64, at time.Ti
 func (s *Store) ClaimResume(ctx context.Context, threadID int64) error {
 	var id int64
 	err := s.pool.QueryRow(ctx,
-		`UPDATE threads SET resume_at = NULL WHERE id = $1 AND resume_at IS NOT NULL RETURNING id`, threadID).Scan(&id)
+		`UPDATE threads SET resume_at = NULL WHERE id = $1 AND resume_at IS NOT NULL AND deleted_at IS NULL RETURNING id`, threadID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -94,7 +94,7 @@ func (s *Store) ClaimResume(ctx context.Context, threadID int64) error {
 
 // DueResumes lists the threads whose resume time has come.
 func (s *Store) DueResumes(ctx context.Context, now time.Time) ([]int64, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id FROM threads WHERE resume_at <= $1 ORDER BY resume_at, id`, now)
+	rows, err := s.pool.Query(ctx, `SELECT id FROM threads WHERE resume_at <= $1 AND deleted_at IS NULL ORDER BY resume_at, id`, now)
 	if err != nil {
 		return nil, err
 	}

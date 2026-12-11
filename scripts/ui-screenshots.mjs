@@ -23,6 +23,16 @@ const actions = {
     await page.getByRole('tab', { name: /changes/i }).click()
     await page.getByText('retry_test.go').first().waitFor()
   },
+  'recently-deleted': async (page) => {
+    // On a phone the sidebar is in the drawer.
+    const drawer = page.getByRole('button', { name: 'Open threads' })
+    if (await drawer.isVisible()) await drawer.click()
+    await page
+      .getByRole('button', { name: /^recently deleted/i })
+      .last()
+      .click()
+    await page.getByText('Phase 2 eviction test').last().waitFor()
+  },
   'usage-meter': async (page) => {
     await page.getByRole('button', { name: /^context /i }).click()
     await page.getByText('Session cost').waitFor()

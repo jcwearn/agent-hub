@@ -31,10 +31,13 @@ const FOLLOW_PX = 120
 export function ChatView({
   thread,
   onThread,
+  onDelete,
   leading,
 }: {
   thread: Thread
   onThread: (t: Thread) => void
+  /** Deletes the thread. */
+  onDelete?: () => Promise<void>
   /** The start of the header row: the drawer button and the title. */
   leading?: React.ReactNode
 }) {
@@ -143,6 +146,7 @@ export function ChatView({
           onStop={() => stopSession(id)}
           onNewSession={() => newSession(id)}
           onFiles={() => setFilesOpen(true)}
+          onDelete={onDelete}
         />
       </header>
       {!connected && transcript.lastSeq > 0 && (

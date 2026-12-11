@@ -107,7 +107,7 @@ func (s *Store) SetTitleIf(ctx context.Context, threadID int64, want, title stri
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var id int64
 		err := tx.QueryRow(ctx,
-			`UPDATE threads SET title = $2 WHERE id = $1 AND title = $3 RETURNING id`,
+			`UPDATE threads SET title = $2 WHERE id = $1 AND title = $3 AND deleted_at IS NULL RETURNING id`,
 			threadID, title, want).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound

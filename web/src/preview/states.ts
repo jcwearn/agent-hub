@@ -1,7 +1,7 @@
 // Named UI states for the preview and its screenshots, each a thread's event
 // log as the controller would replay it. The data is made up: this repo is
 // public, so no real thread is copied here.
-import type { Mode, OpenPR, PlanWindow, ThreadRepo } from '@/lib/api'
+import type { DeletedThread, Mode, OpenPR, PlanWindow, ThreadRepo } from '@/lib/api'
 
 export interface PreviewState {
   name: string
@@ -17,6 +17,8 @@ export interface PreviewState {
   prs?: OpenPR[]
   /** Plan usage windows, as the credential proxy reports them. */
   plan?: PlanWindow[]
+  /** Deleted threads, for the sidebar's Recently deleted section. */
+  deleted?: DeletedThread[]
 }
 
 type Ev = PreviewState['events'][number]
@@ -569,6 +571,35 @@ export const states: PreviewState[] = [
     title: 'HTTP client retries',
     events: conversation,
     repos: REPOS,
+  },
+  {
+    name: 'recently-deleted',
+    description: 'Deleted threads in the sidebar, unfolded (opened by the screenshot script)',
+    title: 'HTTP client retries',
+    events: conversation,
+    repos: REPOS,
+    deleted: [
+      {
+        id: 11,
+        title: 'Phase 2 eviction test',
+        mode: 'acceptEdits',
+        createdBy: 'you@example.com',
+        createdAt: '2026-12-07T10:00:00Z',
+        updatedAt: '2026-12-07T10:05:00Z',
+        deletedAt: '2026-12-11T09:00:00Z',
+        purgeAt: '2026-12-18T09:00:00Z',
+      },
+      {
+        id: 12,
+        title: 'What is the most common type of banana?',
+        mode: 'acceptEdits',
+        createdBy: 'you@example.com',
+        createdAt: '2026-12-08T15:00:00Z',
+        updatedAt: '2026-12-08T15:24:00Z',
+        deletedAt: '2026-12-11T09:01:00Z',
+        purgeAt: '2026-12-18T09:01:00Z',
+      },
+    ],
   },
   {
     name: 'usage-meter',

@@ -62,6 +62,9 @@ type Config struct {
 	SilenceTimeout time.Duration
 	// Retention is how long a workspace outlives its thread's last activity.
 	Retention time.Duration
+	// PurgeAfter is how long a deleted thread can be restored before it is
+	// deleted for good, with its workspace.
+	PurgeAfter time.Duration
 	// Interval is how often pods are reconciled with the sessions table.
 	Interval time.Duration
 	// GitHubOwner, when set, is the account whose repos session pods reach
@@ -104,7 +107,7 @@ func (c Config) Validate() error {
 		return errors.New("the git bot name and email are required")
 	case c.Cap < 1:
 		return errors.New("the session cap must be at least 1")
-	case c.Idle <= 0 || c.StartTimeout <= 0 || c.SilenceTimeout <= 0 || c.Retention <= 0 || c.Interval <= 0:
+	case c.Idle <= 0 || c.StartTimeout <= 0 || c.SilenceTimeout <= 0 || c.Retention <= 0 || c.Interval <= 0 || c.PurgeAfter <= 0:
 		return errors.New("every duration must be positive")
 	}
 	return nil
@@ -113,6 +116,9 @@ func (c Config) Validate() error {
 // Store is what the manager needs from the database.
 type Store interface {
 	Thread(ctx context.Context, id int64) (store.Thread, error)
+	ThreadAny(ctx context.Context, id int64) (store.Thread, *time.Time, error)
+	PurgeableThreads(ctx context.Context, olderThan time.Duration, limit int) ([]int64, error)
+	PurgeThread(ctx context.Context, id int64, olderThan time.Duration) (store.Thread, error)
 	CreateSession(ctx context.Context, threadID int64, pod string, tokenHash []byte) (store.Session, error)
 	LiveSession(ctx context.Context, threadID int64) (store.Session, error)
 	LiveSessions(ctx context.Context) ([]store.Session, error)
@@ -138,6 +144,11 @@ type Manager struct {
 
 	mu     sync.Mutex
 	lastGC time.Time
+
+	// purgeMu guards lastPurge. Purging runs outside mu, so starting and
+	// stopping sessions never wait on it.
+	purgeMu   sync.Mutex
+	lastPurge time.Time
 
 	seenMu sync.Mutex
 	seen   map[int64]time.Time
@@ -352,8 +363,11 @@ func (m *Manager) Run(ctx context.Context) {
 // Reconcile compares the sessions table with the pods that exist. A live
 // session whose pod is gone, has exited, never connected or has gone silent
 // is crashed; an idle one past its time is stopped; a pod or Secret with no
-// live session is deleted. Once an hour it also deletes stale workspaces.
+// live session is deleted. Once an hour it also purges threads deleted
+// more than PurgeAfter ago and deletes stale workspaces.
 func (m *Manager) Reconcile(ctx context.Context) error {
+	m.purgeThreads(ctx)
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -424,8 +438,40 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	return nil
 }
 
+// purgeBatch caps how many threads one pass purges.
+const purgeBatch = 20
+
+// purgeThreads deletes for good, once an hour, the threads deleted more
+// than PurgeAfter ago. Their workspaces go in the next workspace pass.
+func (m *Manager) purgeThreads(ctx context.Context) {
+	m.purgeMu.Lock()
+	defer m.purgeMu.Unlock()
+	if m.now().Sub(m.lastPurge) < time.Hour {
+		return
+	}
+	ids, err := m.store.PurgeableThreads(ctx, m.cfg.PurgeAfter, purgeBatch)
+	if err != nil {
+		slog.Error("list threads to purge", "err", err)
+		return
+	}
+	for _, id := range ids {
+		th, err := m.store.PurgeThread(ctx, id, m.cfg.PurgeAfter)
+		if err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				slog.Error("purge thread", "thread", id, "err", err)
+			}
+			continue
+		}
+		m.audit(ctx, actorController, id, "thread.purge", fmt.Sprintf("thread:%d", id), "",
+			map[string]any{"title": th.Title, "reason": fmt.Sprintf("deleted more than %s ago", m.cfg.PurgeAfter)})
+		slog.Info("thread purged", "thread", id)
+	}
+	m.lastPurge = m.now()
+}
+
 // collectWorkspaces deletes the PVCs of threads with no live session and no
-// activity for Retention, and of threads that no longer exist.
+// activity for Retention, and of threads that no longer exist. A deleted
+// thread keeps its workspace, for a restore, until it is purged.
 func (m *Manager) collectWorkspaces(ctx context.Context, keep map[string]bool, live []store.Session) error {
 	busy := map[int64]bool{}
 	for _, s := range live {
@@ -444,12 +490,14 @@ func (m *Manager) collectWorkspaces(ctx context.Context, keep map[string]bool, l
 			continue
 		}
 		var reason string
-		th, err := m.store.Thread(ctx, threadID)
+		th, deleted, err := m.store.ThreadAny(ctx, threadID)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			reason = "the thread no longer exists"
 		case err != nil:
 			return err
+		case deleted != nil:
+			continue
 		case m.now().Sub(th.UpdatedAt) > m.cfg.Retention:
 			reason = fmt.Sprintf("no activity for more than %s", m.cfg.Retention)
 		default:

@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { ChevronDown, Ellipsis, FolderTree, RotateCcw, Square } from 'lucide-react'
+import { ChevronDown, Ellipsis, FolderTree, RotateCcw, Square, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -49,6 +50,7 @@ export function SessionHeader({
   onStop,
   onNewSession,
   onFiles,
+  onDelete,
 }: {
   session: SessionState
   reason?: string
@@ -59,6 +61,8 @@ export function SessionHeader({
   onNewSession?: () => Promise<void>
   /** Opens the workspace's files and changes. */
   onFiles?: () => void
+  /** Deletes the thread, after the user confirms. */
+  onDelete?: () => Promise<void>
 }) {
   const [error, setError] = useState<string | null>(null)
   const live = session === 'starting' || session === 'running' || session === 'idle'
@@ -115,6 +119,25 @@ export function SessionHeader({
             </DropdownMenuItem>
           )}
           {!live && <p className="px-2 py-2 text-sm text-muted-foreground">No session running.</p>}
+          {onDelete && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="text-destructive"
+                onSelect={() => {
+                  if (
+                    window.confirm(
+                      'Delete this thread? It stops its session, and you can restore it from Recently deleted for a while. Its branches on GitHub stay.',
+                    )
+                  )
+                    void run(onDelete)()
+                }}
+              >
+                <Trash2 aria-hidden />
+                Delete thread
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       {error && (

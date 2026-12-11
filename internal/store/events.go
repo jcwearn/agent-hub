@@ -60,7 +60,7 @@ func appendEvent(ctx context.Context, q querier, threadID int64, turnID *int64, 
 	}
 	var seq int64
 	err := q.QueryRow(ctx,
-		`UPDATE threads SET last_seq = last_seq + 1, updated_at = now() WHERE id = $1 RETURNING last_seq`,
+		`UPDATE threads SET last_seq = last_seq + 1, updated_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING last_seq`,
 		threadID).Scan(&seq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Event{}, ErrNotFound

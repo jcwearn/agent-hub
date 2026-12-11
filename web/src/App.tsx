@@ -7,12 +7,23 @@ import { Sidebar } from '@/components/Sidebar'
 import { ThreadTitle } from '@/components/ThreadTitle'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
-import { createThread, getMe, listThreads, renameThread, type Thread } from '@/lib/api'
+import {
+  createThread,
+  deletedThreads,
+  deleteThread,
+  getMe,
+  listThreads,
+  renameThread,
+  restoreThread,
+  type DeletedThread,
+  type Thread,
+} from '@/lib/api'
 import { useVisualViewport } from '@/lib/viewport'
 
 export function App() {
   const navigate = useNavigate()
   const [threads, setThreads] = useState<Thread[] | null>(null)
+  const [deleted, setDeleted] = useState<DeletedThread[]>([])
   const [user, setUser] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
@@ -26,6 +37,9 @@ export function App() {
     getMe()
       .then(setUser)
       .catch(() => setUser(null))
+    deletedThreads()
+      .then(setDeleted)
+      .catch(() => {})
   }, [])
 
   const onCreate = useCallback(async () => {
@@ -46,6 +60,26 @@ export function App() {
     setThreads((prev) => prev?.map((p) => (p.id === t.id ? t : p)) ?? null)
   }, [])
 
+  const onDelete = useCallback(
+    async (id: number) => {
+      await deleteThread(id)
+      setThreads((prev) => prev?.filter((p) => p.id !== id) ?? null)
+      navigate('/')
+      deletedThreads()
+        .then(setDeleted)
+        .catch(() => {})
+    },
+    [navigate],
+  )
+
+  const onRestore = useCallback(async (id: number) => {
+    const t = await restoreThread(id)
+    setDeleted((prev) => prev.filter((d) => d.id !== id))
+    setThreads((prev) =>
+      [t, ...(prev ?? [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id),
+    )
+  }, [])
+
   const onRename = useCallback(
     async (id: number, title: string) => onThread(await renameThread(id, title)),
     [onThread],
@@ -54,6 +88,8 @@ export function App() {
   const sidebar = (onNavigate?: () => void) => (
     <Sidebar
       threads={threads}
+      deleted={deleted}
+      onRestore={onRestore}
       user={user}
       creating={creating}
       onCreate={onCreate}
@@ -105,6 +141,7 @@ export function App() {
                 threads={threads}
                 onRename={onRename}
                 onThread={onThread}
+                onDelete={onDelete}
                 drawer={<Drawer open={drawerOpen} onOpenChange={setDrawerOpen} sidebar={sidebar} />}
               />
             }
@@ -199,11 +236,13 @@ function ThreadPage({
   threads,
   onRename,
   onThread,
+  onDelete,
   drawer,
 }: {
   threads: Thread[] | null
   onRename: (id: number, title: string) => Promise<void>
   onThread: (t: Thread) => void
+  onDelete: (id: number) => Promise<void>
   drawer: React.ReactNode
 }) {
   const { id } = useParams()
@@ -231,6 +270,7 @@ function ThreadPage({
         key={thread.id}
         thread={thread}
         onThread={onThread}
+        onDelete={() => onDelete(thread.id)}
         leading={
           <>
             {drawer}

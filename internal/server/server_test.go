@@ -194,7 +194,7 @@ func TestThreadAPIErrors(t *testing.T) {
 		{"malformed JSON", http.MethodPost, "/api/threads", `{"title":`, http.StatusBadRequest},
 		{"unknown field", http.MethodPost, "/api/threads", `{"name":"x"}`, http.StatusBadRequest},
 		{"unknown endpoint", http.MethodGet, "/api/nope", "", http.StatusNotFound},
-		{"unrouted method", http.MethodDelete, "/api/threads/1", "", http.StatusNotFound},
+		{"unrouted method", http.MethodPut, "/api/threads/1", "", http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

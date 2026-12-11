@@ -62,7 +62,7 @@ type ThreadRef struct {
 func (s *Store) RecentAgentRefs(ctx context.Context, since time.Duration) ([]ThreadRef, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT t.id, t.title, r.repo, r.ref FROM agent_refs r JOIN threads t ON t.id = r.thread_id
-		WHERE t.updated_at > now() - make_interval(secs => $1)
+		WHERE t.updated_at > now() - make_interval(secs => $1) AND t.deleted_at IS NULL
 		ORDER BY t.updated_at DESC, t.id DESC, r.created_at, r.repo, r.ref`, since.Seconds())
 	if err != nil {
 		return nil, err

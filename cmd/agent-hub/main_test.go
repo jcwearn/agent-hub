@@ -66,7 +66,7 @@ func TestSessionsFromEnv(t *testing.T) {
 	}
 	if cfg.Cap != 10 || cfg.Idle != 15*time.Minute || cfg.Namespace != "agent-hub" ||
 		cfg.ControllerURL != "http://agent-hub.agent-hub.svc:8081" || cfg.WorkspaceSize.String() != "10Gi" ||
-		cfg.StorageClass != "truenas-nfs-sandbox" || cfg.Retention != 30*24*time.Hour || cfg.KubeView {
+		cfg.StorageClass != "truenas-nfs-sandbox" || cfg.Retention != 30*24*time.Hour || cfg.PurgeAfter != 7*24*time.Hour || cfg.KubeView {
 		t.Errorf("defaults = %+v", cfg)
 	}
 

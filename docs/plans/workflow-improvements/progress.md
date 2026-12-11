@@ -1,6 +1,6 @@
 # Progress: Workflow improvements
 
-## Current Status: In Progress
+## Current Status: Complete
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
@@ -8,7 +8,7 @@
 | 2. Context and usage meter | Complete | 2026-12-10 | #76. Header pill + popover, computed client-side from stored SDK events; no backend change |
 | 3. New session per plan | Complete | 2026-12-10 | `session/new` API + host frame, menu item, transcript divider, "Start in a fresh session" box on the plan card, ticked by default at ≥50% context. #77 |
 | 4. Token streamlining | Complete | 2026-12-10 | #78. Workspace CLAUDE.md context guidance; SDK settings autoCompactWindow 200k, bashOutputMaxChars 12k; Read/MCP output caps 15k tokens. Numbers still to measure |
-| 5. Screenshots in the session pod | In Review | 2026-12-10 | Chromium headless shell in the session image; `attach_screenshot` tool; screenshots render in the transcript |
+| 5. Screenshots in the session pod | Complete | 2026-12-11 | #79. Chromium headless shell in the session image (+624 MB: 1.75 → 2.37 GB); `attach_screenshot` tool; screenshots render in the transcript |
 
 ## Handoff Notes
 Plan written from an analysis of one long Phase 6 thread.

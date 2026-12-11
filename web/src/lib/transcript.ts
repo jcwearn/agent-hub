@@ -159,7 +159,8 @@ export interface Transcript {
   streaming: string
   session: SessionState
   sessionReason?: string
-  /** The permission mode the session last reported; '' until it does. */
+  /** The permission mode the session last reported; '' until it does, and
+   * again once it ends. */
   mode: string
   /** The running turn, if any. */
   turnId: number | null
@@ -536,6 +537,8 @@ function session(t: Transcript, seq: number, p: Obj) {
     t.turnStartedAt = undefined
     t.streaming = ''
     t.tasks = []
+    // No session now: the thread's own mode is the one that applies.
+    t.mode = ''
     expirePermissions(t)
     setItems(t, (items) => [...items, { kind: 'session', key: seq, state, reason: str(p.reason) }])
   } else if (state === 'new') {

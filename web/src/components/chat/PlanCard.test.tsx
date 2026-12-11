@@ -46,7 +46,7 @@ describe('PlanCard', () => {
     expect(body()).toEqual({ allow: true, mode: 'default' })
   })
 
-  it('offers a fresh session only once the context is half full', () => {
+  it('ticks the fresh-session box by default once the context is half full', () => {
     const { unmount } = render(
       <PlanCard
         threadId={3}
@@ -54,7 +54,9 @@ describe('PlanCard', () => {
         usage={{ context: 40_000, window: 200_000, cacheRead: 0, cacheWrite: 0 }}
       />,
     )
-    expect(screen.queryByRole('button', { name: 'Approve in fresh session' })).toBeNull()
+    const box = () =>
+      screen.getByRole('checkbox', { name: /Start in a fresh session/ }) as HTMLInputElement
+    expect(box().checked).toBe(false)
     unmount()
     render(
       <PlanCard
@@ -63,10 +65,24 @@ describe('PlanCard', () => {
         usage={{ context: 120_000, window: 200_000, cacheRead: 0, cacheWrite: 0 }}
       />,
     )
-    expect(screen.getAllByRole('button')[0]?.textContent).toBe('Approve in fresh session')
+    expect(box().checked).toBe(true)
   })
 
-  it('approves in a fresh session: ends the turn, leaves plan mode, starts over with the plan', async () => {
+  it('approves in place when the box is unticked, even past the threshold', async () => {
+    const body = stubFetch()
+    render(
+      <PlanCard
+        threadId={3}
+        item={plan}
+        usage={{ context: 150_000, window: 200_000, cacheRead: 0, cacheWrite: 0 }}
+      />,
+    )
+    await userEvent.click(screen.getByRole('checkbox', { name: /Start in a fresh session/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Approve in auto mode' }))
+    expect(body()).toEqual({ allow: true, mode: 'auto' })
+  })
+
+  it('approves in a fresh session in the chosen mode: ends the turn, starts over with the plan', async () => {
     const fetchMock = vi.fn(async (url: string) =>
       url.endsWith('/mode') ? Response.json({ id: 3 }) : new Response(null, { status: 204 }),
     )
@@ -82,7 +98,7 @@ describe('PlanCard', () => {
         usage={{ context: 150_000, window: 200_000, cacheRead: 0, cacheWrite: 0 }}
       />,
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Approve in fresh session' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Approve in auto mode' }))
     const calls = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(
       ([url, init]) => [url, init.body ? JSON.parse(init.body as string) : undefined],
     )
@@ -93,7 +109,7 @@ describe('PlanCard', () => {
       '/api/threads/3/messages',
     ])
     expect(calls[0][1]).toEqual({ allow: false, message: FRESH_DENY })
-    expect(calls[1][1]).toEqual({ mode: 'acceptEdits' })
+    expect(calls[1][1]).toEqual({ mode: 'auto' })
     expect(calls[3][1].text).toContain('# Add a README')
     expect(calls[3][1].text).toContain('keep docs/plans/readme/progress.md up to date')
   })

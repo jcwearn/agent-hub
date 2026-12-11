@@ -310,7 +310,7 @@ export const states: PreviewState[] = [
   {
     name: 'plan-fresh',
     description:
-      'A plan waiting for approval with the context past half full: it offers a fresh session',
+      'A plan waiting for approval with the context past half full: the fresh-session box is ticked',
     title: 'HTTP client retries',
     mode: 'plan',
     events: [

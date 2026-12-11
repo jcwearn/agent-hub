@@ -6,7 +6,7 @@
 |-------|--------|---------|-------|
 | 1. Merged button | Complete | 2026-12-10 | #75. Merge kind on handoff cards (migration 0016), await_merge tool, GitHub check before answering |
 | 2. Context and usage meter | Complete | 2026-12-10 | #76. Header pill + popover, computed client-side from stored SDK events; no backend change |
-| 3. New session per plan | In Review | 2026-12-10 | `session/new` API + host frame, menu item, transcript divider, "Approve in fresh session" at ≥50% context |
+| 3. New session per plan | In Review | 2026-12-10 | `session/new` API + host frame, menu item, transcript divider, "Start in a fresh session" box on the plan card, ticked by default at ≥50% context |
 | 4. Token streamlining | Not Started | — | — |
 | 5. Screenshots in the session pod | Not Started | — | Chromium goes in the default image (decided 2026-12-10) |
 
@@ -52,10 +52,11 @@ idle. Ownership: the route uses `withChat` like every other thread route, which
 checks only that the thread exists. agent-hub is single-user for now, so a
 per-user check is deferred until it is needed.
 
-"Approve in fresh session" shows on the plan card once context/window ≥ 0.5
-(`FRESH_AT` in `cards.ts`). It denies the plan with `FRESH_DENY` (the card
-shows that as "Plan approved in a new session"), sets the mode to
-acceptEdits, calls `session/new`, then sends the plan plus a pointer to its
+The plan card has a "Start in a fresh session" checkbox above the usual
+approve buttons, ticked by default once context/window ≥ 0.5 (`FRESH_AT` in
+`cards.ts`) and overridable either way. With it ticked, any approve button
+denies the plan with `FRESH_DENY` (the card shows that as "Plan approved in a
+new session"), sets the mode that button names, calls `session/new`, then sends the plan plus a pointer to its
 progress.md (the `docs/plans/*/progress.md` path named in the plan, or a
 generic pointer) as the first message. Preview states: `plan-fresh`,
 `new-session`.

@@ -144,6 +144,30 @@ describe('SessionHeader', () => {
     expect(screen.getByText(/once a turn ends/)).toBeTruthy()
   })
 
+  it('deletes the thread only after the user confirms', async () => {
+    const onDelete = vi.fn().mockResolvedValue(undefined)
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal('confirm', confirm)
+    render(
+      <SessionHeader
+        session="idle"
+        rateLimits={{}}
+        usage={none}
+        onStop={vi.fn()}
+        onDelete={onDelete}
+      />,
+    )
+    const remove = async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'More' }))
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Delete thread' }))
+    }
+    await remove()
+    expect(onDelete).not.toHaveBeenCalled()
+    await remove()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(onDelete).toHaveBeenCalledOnce()
+  })
+
   it('opens the files panel', async () => {
     const onFiles = vi.fn()
     render(

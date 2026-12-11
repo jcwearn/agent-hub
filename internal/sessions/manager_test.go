@@ -27,6 +27,7 @@ import (
 type fakeStore struct {
 	mu       sync.Mutex
 	threads  map[int64]store.Thread
+	deleted  map[int64]time.Time
 	sessions []store.Session
 	hashes   map[int64][]byte
 	turns    []store.Turn
@@ -35,7 +36,7 @@ type fakeStore struct {
 }
 
 func newFakeStore(threadIDs ...int64) *fakeStore {
-	f := &fakeStore{threads: map[int64]store.Thread{}, hashes: map[int64][]byte{}}
+	f := &fakeStore{threads: map[int64]store.Thread{}, deleted: map[int64]time.Time{}, hashes: map[int64][]byte{}}
 	for _, id := range threadIDs {
 		f.threads[id] = store.Thread{ID: id, UpdatedAt: time.Now()}
 	}
@@ -46,9 +47,48 @@ func (f *fakeStore) Thread(_ context.Context, id int64) (store.Thread, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	t, ok := f.threads[id]
-	if !ok {
-		return t, store.ErrNotFound
+	if _, gone := f.deleted[id]; !ok || gone {
+		return store.Thread{}, store.ErrNotFound
 	}
+	return t, nil
+}
+
+func (f *fakeStore) ThreadAny(_ context.Context, id int64) (store.Thread, *time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.threads[id]
+	if !ok {
+		return t, nil, store.ErrNotFound
+	}
+	if at, gone := f.deleted[id]; gone {
+		return t, &at, nil
+	}
+	return t, nil, nil
+}
+
+func (f *fakeStore) PurgeableThreads(_ context.Context, olderThan time.Duration, limit int) ([]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var ids []int64
+	for id, at := range f.deleted {
+		if time.Since(at) > olderThan && len(ids) < limit {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+func (f *fakeStore) PurgeThread(_ context.Context, id int64, olderThan time.Duration) (store.Thread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	at, gone := f.deleted[id]
+	if !gone || time.Since(at) <= olderThan {
+		return store.Thread{}, store.ErrNotFound
+	}
+	t := f.threads[id]
+	delete(f.threads, id)
+	delete(f.deleted, id)
 	return t, nil
 }
 
@@ -183,6 +223,7 @@ func testConfig() Config {
 		StartTimeout:   5 * time.Minute,
 		SilenceTimeout: 2 * time.Minute,
 		Retention:      30 * 24 * time.Hour,
+		PurgeAfter:     7 * 24 * time.Hour,
 		Interval:       time.Minute,
 	}
 }
@@ -498,9 +539,9 @@ func TestReconcileDeletesOrphans(t *testing.T) {
 }
 
 func TestWorkspaceGC(t *testing.T) {
-	h := newHarness(t, 1, 2, 3)
+	h := newHarness(t, 1, 2, 3, 5)
 	ctx := t.Context()
-	for _, id := range []int64{1, 2, 3, 4} {
+	for _, id := range []int64{1, 2, 3, 4, 5} {
 		_, _ = h.kube.CoreV1().PersistentVolumeClaims("agent-hub").Create(ctx, buildPVC(h.m.cfg, id), metav1.CreateOptions{})
 	}
 	old := h.now.Add(-31 * 24 * time.Hour)
@@ -508,6 +549,8 @@ func TestWorkspaceGC(t *testing.T) {
 	h.st.threads[2] = store.Thread{ID: 2, UpdatedAt: h.now}
 	h.st.threads[3] = store.Thread{ID: 3, UpdatedAt: old} // stale but has a live session: kept
 	// Thread 4 does not exist: deleted.
+	h.st.threads[5] = store.Thread{ID: 5, UpdatedAt: old} // stale but deleted and restorable: kept until purged
+	h.st.deleted[5] = time.Now()
 	s, _ := h.m.Ensure(ctx, 3, "me")
 	h.st.setSession(s.ID, store.SessionIdle, h.now)
 
@@ -520,7 +563,7 @@ func TestWorkspaceGC(t *testing.T) {
 		names = append(names, p.Name)
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"thread-2", "thread-3"}) {
+	if !slices.Equal(names, []string{"thread-2", "thread-3", "thread-5"}) {
 		t.Errorf("workspaces after GC = %v", names)
 	}
 	if n := strings.Count(strings.Join(h.st.auditKinds(), ","), "workspace.delete"); n != 2 {
@@ -600,5 +643,49 @@ func TestConfigURLs(t *testing.T) {
 	bad.ControllerURL = "agent-hub:8081"
 	if err := bad.Validate(); err == nil {
 		t.Error("a URL with no scheme validated")
+	}
+}
+
+func TestPurgeDeletedThreads(t *testing.T) {
+	h := newHarness(t, 1, 2, 3)
+	ctx := t.Context()
+	h.st.deleted[1] = time.Now().Add(-8 * 24 * time.Hour) // past PurgeAfter: purged
+	h.st.deleted[2] = time.Now().Add(-time.Hour)          // restorable still: kept
+	_, _ = h.kube.CoreV1().PersistentVolumeClaims("agent-hub").Create(ctx, buildPVC(h.m.cfg, 1), metav1.CreateOptions{})
+
+	if err := h.m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.st.ThreadAny(ctx, 1); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("thread 1 not purged: %v", err)
+	}
+	for _, id := range []int64{2, 3} {
+		if _, _, err := h.st.ThreadAny(ctx, id); err != nil {
+			t.Errorf("thread %d purged: %v", id, err)
+		}
+	}
+	kinds := strings.Join(h.st.auditKinds(), ",")
+	if strings.Count(kinds, "thread.purge") != 1 {
+		t.Errorf("audit = %s, want one thread.purge", kinds)
+	}
+	// The workspace pass in the same reconcile finds the thread gone.
+	if _, err := h.kube.CoreV1().PersistentVolumeClaims("agent-hub").Get(ctx, "thread-1", metav1.GetOptions{}); err == nil {
+		t.Error("the purged thread's workspace was kept")
+	}
+
+	// Purging runs at most hourly.
+	h.st.deleted[2] = time.Now().Add(-8 * 24 * time.Hour)
+	if err := h.m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.st.ThreadAny(ctx, 2); err != nil {
+		t.Error("purged again within the hour")
+	}
+	h.now = h.now.Add(time.Hour)
+	if err := h.m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.st.ThreadAny(ctx, 2); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("thread 2 not purged an hour later: %v", err)
 	}
 }

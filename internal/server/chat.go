@@ -47,6 +47,9 @@ type ChatStore interface {
 	ThreadRepos(ctx context.Context, threadID int64) ([]string, error)
 	ThreadAgentRefs(ctx context.Context, threadID int64) ([]store.AgentRef, error)
 	RecentAgentRefs(ctx context.Context, since time.Duration) ([]store.ThreadRef, error)
+	DeleteThread(ctx context.Context, id int64) (store.Thread, error)
+	RestoreThread(ctx context.Context, id int64) (store.Thread, error)
+	DeletedThreads(ctx context.Context) ([]store.DeletedThread, error)
 }
 
 // PRs finds the pull request from a branch.
@@ -103,6 +106,8 @@ type Chat struct {
 	// Plan, if set, is the subscription's plan usage as the credential
 	// proxy last saw it.
 	Plan func() credproxy.PlanUsage
+	// PurgeAfter is how long a deleted thread can be restored.
+	PurgeAfter time.Duration
 	// PingEvery is how often an idle event stream gets a comment line, to
 	// keep proxies from closing it. Zero means 20 seconds.
 	PingEvery time.Duration
@@ -138,6 +143,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 		"GET /api/threads/{id}/events":                     s.events,
 		"POST /api/threads/{id}/resume":                    s.resumeNow,
 		"DELETE /api/threads/{id}/resume":                  s.dontResume,
+		"DELETE /api/threads/{id}":                         s.deleteThread,
 	}
 	for pattern, h := range routes {
 		mux.HandleFunc(pattern, s.withChat(h))
@@ -145,6 +151,9 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/repos", s.listRepos)
 	mux.HandleFunc("GET /api/prs", s.openPRs)
 	mux.HandleFunc("GET /api/usage/plan", s.planUsage)
+	// Outside withChat, which turns away a deleted thread.
+	mux.HandleFunc("GET /api/threads/deleted", s.deletedThreads)
+	mux.HandleFunc("POST /api/threads/{id}/restore", s.restoreThread)
 }
 
 // planUsage answers the plan usage the credential proxy last saw; no
@@ -389,6 +398,11 @@ func (s *Server) deliver(w http.ResponseWriter, r *http.Request, msg store.Messa
 	}
 
 	if _, err := chat.Sessions.Ensure(r.Context(), id, user); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// The thread was deleted after the message was taken.
+			writeError(w, http.StatusNotFound, "thread not found")
+			return
+		}
 		status, reason := http.StatusInternalServerError, "the session could not start"
 		if errors.Is(err, sessions.ErrBusy) {
 			status, reason = http.StatusServiceUnavailable, "every session is busy; try again when one finishes"

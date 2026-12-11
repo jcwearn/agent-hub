@@ -43,8 +43,10 @@ const hostToken = "host-token"
 type fakeSessions struct {
 	st   *store.Store
 	busy bool
-	mu   sync.Mutex
-	n    int
+	// keepLive makes Stop leave the session live, as if it started again.
+	keepLive bool
+	mu       sync.Mutex
+	n        int
 }
 
 func (f *fakeSessions) Ensure(ctx context.Context, threadID int64, _ string) (store.Session, error) {
@@ -61,6 +63,9 @@ func (f *fakeSessions) Ensure(ctx context.Context, threadID int64, _ string) (st
 }
 
 func (f *fakeSessions) Stop(ctx context.Context, threadID int64, _ string) error {
+	if f.keepLive {
+		return nil
+	}
 	s, err := f.st.LiveSession(ctx, threadID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -1365,5 +1370,78 @@ func TestPlanUsage(t *testing.T) {
 	}})
 	if len(plan.Windows) != 1 || *plan.Windows[0].Utilization != u || plan.Windows[0].ResetsAt != 1765400000000 || !plan.Seen.Equal(seen) {
 		t.Errorf("plan = %+v", plan)
+	}
+}
+
+func TestDeleteAndRestoreThread(t *testing.T) {
+	r := newChatRig(t)
+	ctx := t.Context()
+	r.chat.PurgeAfter = 7 * 24 * time.Hour
+	r.send(t, "11111111-1111-4111-8111-111111111111", "hi")
+	if _, err := r.st.LiveSession(ctx, r.thread.ID); err != nil {
+		t.Fatalf("no session to stop: %v", err)
+	}
+
+	// A session that is live after the stop keeps the thread.
+	r.sessions.keepLive = true
+	if code, body := r.call(t, http.MethodDelete, "", ""); code != http.StatusConflict {
+		t.Errorf("DELETE with a live session = %d %s, want 409", code, body)
+	}
+	r.sessions.keepLive = false
+
+	if code, body := r.call(t, http.MethodDelete, "", ""); code != http.StatusNoContent {
+		t.Fatalf("DELETE = %d %s", code, body)
+	}
+	if _, err := r.st.LiveSession(ctx, r.thread.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the session is still live: %v", err)
+	}
+	if code, _ := r.call(t, http.MethodGet, "/repos", ""); code != http.StatusNotFound {
+		t.Errorf("a deleted thread's API = %d, want 404", code)
+	}
+	if code, _ := r.call(t, http.MethodPost, "/messages", `{"clientId":"22222222-2222-4222-8222-222222222222","text":"hi"}`); code != http.StatusNotFound {
+		t.Errorf("a message to a deleted thread = %d, want 404", code)
+	}
+	if code, _ := r.call(t, http.MethodDelete, "", ""); code != http.StatusNotFound {
+		t.Errorf("DELETE again = %d, want 404", code)
+	}
+
+	resp, err := http.Get(r.ui + "/api/threads/deleted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed struct {
+		Threads []struct {
+			ID        int64     `json:"id"`
+			DeletedAt time.Time `json:"deletedAt"`
+			PurgeAt   time.Time `json:"purgeAt"`
+		} `json:"threads"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&listed)
+	_ = resp.Body.Close()
+	if len(listed.Threads) != 1 || listed.Threads[0].ID != r.thread.ID ||
+		!listed.Threads[0].PurgeAt.Equal(listed.Threads[0].DeletedAt.Add(7*24*time.Hour)) {
+		t.Errorf("deleted threads = %+v", listed)
+	}
+
+	if code, body := r.call(t, http.MethodPost, "/restore", ""); code != http.StatusOK || !strings.Contains(body, `"title":"chat"`) {
+		t.Fatalf("restore = %d %s", code, body)
+	}
+	if code, _ := r.call(t, http.MethodPost, "/restore", ""); code != http.StatusNotFound {
+		t.Errorf("restore again = %d, want 404", code)
+	}
+	if code, _ := r.call(t, http.MethodGet, "/repos", ""); code != http.StatusOK {
+		t.Errorf("a restored thread's API = %d", code)
+	}
+
+	audit, _ := r.st.AuditForThread(ctx, r.thread.ID)
+	var kinds []string
+	for _, a := range audit {
+		if strings.HasPrefix(a.Kind, "thread.") {
+			kinds = append(kinds, a.Kind+" "+a.Target)
+		}
+	}
+	want := fmt.Sprintf("thread.delete thread:%d,thread.restore thread:%d", r.thread.ID, r.thread.ID)
+	if strings.Join(kinds, ",") != want {
+		t.Errorf("audit = %v, want %s", kinds, want)
 	}
 }

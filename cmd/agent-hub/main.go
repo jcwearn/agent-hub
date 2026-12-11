@@ -188,7 +188,7 @@ func startSessions(ctx context.Context, g *errgroup.Group, cfg sessions.Config, 
 		mux.Handle("POST /session/repos", relay.AddRepo(st, gh.Registry))
 		slog.Info("github-proxy on", "bot", cfg.GitBotName)
 	}
-	chat := &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b, Titles: proxy, Resume: res, Plan: proxy.PlanUsage}
+	chat := &server.Chat{Store: st, Sessions: mgr, Agents: rel, Broker: b, Titles: proxy, Resume: res, Plan: proxy.PlanUsage, PurgeAfter: cfg.PurgeAfter}
 	if gh != nil {
 		chat.Repos, chat.PRs = gh.Registry, gh
 		repo, err := secretsRepoFromEnv(os.Getenv)
@@ -371,6 +371,7 @@ func sessionsFromEnv(getenv func(string) string) (sessions.Config, bool, error) 
 		StartTimeout:   duration("SESSION_START_TIMEOUT", "5m"),
 		SilenceTimeout: duration("SESSION_SILENCE_TIMEOUT", "2m"),
 		Retention:      duration("PVC_RETENTION", "720h"),
+		PurgeAfter:     duration("THREAD_PURGE_AFTER", "168h"),
 		Interval:       duration("SESSION_RECONCILE_INTERVAL", "15s"),
 	}
 	switch v := strings.TrimSpace(getenv("SESSION_KUBE_VIEW")); v {

@@ -92,14 +92,27 @@ func (s *Store) CreateThread(ctx context.Context, title, createdBy string) (Thre
 		`INSERT INTO threads (title, created_by) VALUES ($1, $2) RETURNING `+threadColumns, title, createdBy))
 }
 
-// Thread returns one thread.
+// Thread returns one thread; a deleted thread is ErrNotFound.
 func (s *Store) Thread(ctx context.Context, id int64) (Thread, error) {
-	return scanThread(s.pool.QueryRow(ctx, `SELECT `+threadColumns+` FROM threads WHERE id = $1`, id))
+	return scanThread(s.pool.QueryRow(ctx, `SELECT `+threadColumns+` FROM threads WHERE id = $1 AND deleted_at IS NULL`, id))
 }
 
-// Threads lists every thread, most recently updated first.
+// ThreadAny returns one thread, deleted or not, and when it was deleted
+// (nil if it was not).
+func (s *Store) ThreadAny(ctx context.Context, id int64) (Thread, *time.Time, error) {
+	var t Thread
+	var deleted *time.Time
+	err := s.pool.QueryRow(ctx, `SELECT `+threadColumns+`, deleted_at FROM threads WHERE id = $1`, id).
+		Scan(&t.ID, &t.Title, &t.Model, &t.Mode, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt, &deleted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return t, nil, ErrNotFound
+	}
+	return t, deleted, err
+}
+
+// Threads lists every thread not deleted, most recently updated first.
 func (s *Store) Threads(ctx context.Context) ([]Thread, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+threadColumns+` FROM threads ORDER BY updated_at DESC, id DESC`)
+	rows, err := s.pool.Query(ctx, `SELECT `+threadColumns+` FROM threads WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +136,7 @@ func (s *Store) RenameThread(ctx context.Context, id int64, title string) (Threa
 		return Thread{}, err
 	}
 	return scanThread(s.pool.QueryRow(ctx,
-		`UPDATE threads SET title = $2 WHERE id = $1 RETURNING `+threadColumns, id, title))
+		`UPDATE threads SET title = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING `+threadColumns, id, title))
 }
 
 // SetThreadModel pins the thread's model; "" returns it to agent-config's
@@ -134,7 +147,7 @@ func (s *Store) SetThreadModel(ctx context.Context, id int64, model string) (Thr
 		return Thread{}, ErrInvalidModel
 	}
 	return scanThread(s.pool.QueryRow(ctx,
-		`UPDATE threads SET model = nullif($2, '') WHERE id = $1 RETURNING `+threadColumns, id, model))
+		`UPDATE threads SET model = nullif($2, '') WHERE id = $1 AND deleted_at IS NULL RETURNING `+threadColumns, id, model))
 }
 
 // SetThreadMode sets the permission mode the thread's sessions start in.
@@ -143,5 +156,5 @@ func (s *Store) SetThreadMode(ctx context.Context, id int64, mode string) (Threa
 		return Thread{}, ErrInvalidMode
 	}
 	return scanThread(s.pool.QueryRow(ctx,
-		`UPDATE threads SET mode = $2 WHERE id = $1 RETURNING `+threadColumns, id, mode))
+		`UPDATE threads SET mode = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING `+threadColumns, id, mode))
 }

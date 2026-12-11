@@ -80,19 +80,21 @@ func collectSessions(rows pgx.Rows, err error) ([]Session, error) {
 
 // CreateSession records a starting session for a thread, holding the sha256
 // of its bearer token. It fails with ErrSessionLive if the thread already has
-// a live session, and ErrNotFound if the thread does not exist.
+// a live session, and ErrNotFound if the thread does not exist or is
+// deleted. Every session start comes through here, so this is where a deleted
+// thread is kept from starting one: FOR KEY SHARE waits for a delete that is
+// committing, then reads deleted_at again.
 func (s *Store) CreateSession(ctx context.Context, threadID int64, pod string, tokenHash []byte) (Session, error) {
 	if len(tokenHash) != 32 {
 		return Session{}, fmt.Errorf("token hash is %d bytes, want a 32-byte sha256", len(tokenHash))
 	}
 	sess, err := scanSession(s.pool.QueryRow(ctx,
-		`INSERT INTO sessions (thread_id, pod, token_hash) VALUES ($1, $2, $3) RETURNING `+sessionColumns,
+		`INSERT INTO sessions (thread_id, pod, token_hash)
+		SELECT id, $2, $3 FROM threads WHERE id = $1 AND deleted_at IS NULL FOR KEY SHARE
+		RETURNING `+sessionColumns,
 		threadID, pod, tokenHash))
-	switch pgCode(err) {
-	case pgUniqueViolation:
+	if pgCode(err) == pgUniqueViolation {
 		return Session{}, ErrSessionLive
-	case pgForeignKeyViolation:
-		return Session{}, ErrNotFound
 	}
 	return sess, err
 }

@@ -140,7 +140,7 @@ func (s *Store) RaiseSecretRequest(ctx context.Context, r SecretRequest) (Secret
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Lock the thread, so two raises cannot both pass the limit.
 		var one int
-		if err := tx.QueryRow(ctx, `SELECT 1 FROM threads WHERE id = $1 FOR UPDATE`, r.ThreadID).Scan(&one); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM threads WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, r.ThreadID).Scan(&one); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
@@ -271,7 +271,8 @@ func (s *Store) DecideSecretRequest(ctx context.Context, threadID int64, request
 // first: the ones the merge watch looks for a merged PR for.
 func (s *Store) WatchedSecrets(ctx context.Context, since time.Time) ([]SecretRequest, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+secretColumns+` FROM secret_requests
-		WHERE status = 'created' AND decided_at >= $1 ORDER BY id DESC`, since)
+		WHERE status = 'created' AND decided_at >= $1
+		AND thread_id IN (SELECT id FROM threads WHERE deleted_at IS NULL) ORDER BY id DESC`, since)
 	if err != nil {
 		return nil, err
 	}

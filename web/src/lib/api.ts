@@ -289,6 +289,26 @@ export function answerSecret(threadId: number, requestId: string, body: SecretBo
   return command('POST', `/api/threads/${threadId}/secrets/${encodeURIComponent(requestId)}`, body)
 }
 
+/** A deleted thread, restorable until purgeAt. */
+export interface DeletedThread extends Thread {
+  deletedAt: string
+  purgeAt: string
+}
+
+/** Stops the thread's session and hides the thread; it can be restored
+ * until it is purged. */
+export function deleteThread(threadId: number): Promise<void> {
+  return command('DELETE', `/api/threads/${threadId}`)
+}
+
+export async function deletedThreads(): Promise<DeletedThread[]> {
+  return (await request<{ threads: DeletedThread[] }>('GET', '/api/threads/deleted')).threads
+}
+
+export function restoreThread(threadId: number): Promise<Thread> {
+  return request<Thread>('POST', `/api/threads/${threadId}/restore`)
+}
+
 export function stopSession(threadId: number): Promise<void> {
   return command('POST', `/api/threads/${threadId}/session/stop`)
 }

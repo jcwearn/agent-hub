@@ -10,7 +10,7 @@
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
 | 4. Claude Code parity | Complete | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance and phone re-check passed 2026-12-08; 0.25.0 deployed (k3s-cluster #1325) |
 | 5. UI/UX | Complete | 2026-12-08 | 5.0–5.6 (#42–#48, 0.31.0) and the polish pass 5.7–5.10 (#49–#53, 0.35.0), deployed via k3s-cluster #1326 and #1327 |
-| 6. Secret handoff | In Progress | 2026-12-10 | 6.0–6.3 merged (#55, #63, #67, #70, #71); 6.4 (merge watch) in review; then K1 |
+| 6. Secret handoff | In Progress | 2026-12-11 | 6.0–6.4 merged (#55, #63, #67, #70, #71, #72); K1 deployed (k3s-cluster #1335); the end-to-end acceptance and #71's screenshots remain |
 | 7. Audit and notifications | Not Started | — | — |
 | 8. Multi-agent orchestration | Not Started | — | — |
 
@@ -1227,3 +1227,16 @@
     - pin both image digests;
     - add optional `BITWARDEN_VAULT_URL`;
     - teach `/add-secret` and CLAUDE.md the `request_secret` flow (draft PR, call `request_secret`, leave draft after Created, confirm SecretSynced after the merge message).
+- 2026-12-11: K1 (k3s-cluster #1335, merged).
+  - agent-hub 0.51.0 is deployed: the controller, the migrate init container, and `SESSION_IMAGE`, all pinned by digest.
+    - Live check: the pod is Running, migrations are applied (0015 included), and the controller logs "secret cards on repo=jcwearn/k3s-cluster" with no errors.
+  - **Digests:** the session image has no `docker` or `curl`, so the owner's `docker buildx imagetools inspect --raw <ref> | shasum -a 256` couldn't run as is.
+    - A Python stdlib script fetching the same raw manifest from GHCR, piped straight into `shasum -a 256`, reproduced both 0.48.0 pins first. Both 0.51.0 digests also match GHCR's package versions.
+    - Use the same check next time if `docker` is still missing.
+  - `BITWARDEN_VAULT_URL` is left unset (default `https://vault.bitwarden.com`). Set it in `apps/agent-hub/deployment.yaml` if the vault is in another region or self-hosted.
+  - k3s-cluster's `/add-secret` and CLAUDE.md now teach the flow: push, open a draft PR, call `request_secret`, leave draft after Created, confirm SecretSynced after the merge message.
+  - **Remaining for Phase 6:**
+    - The end-to-end acceptance with the owner:
+      - an agent adding an app raises a card, the owner creates the values, and after the merge the agent reports SecretSynced;
+      - a `shared.*`, other-namespace or `bitwarden-cloudflare` key raises an approval card first.
+    - #71's screenshots, once a browser runs in the session image: `make screenshots STATES="secret-approval secret"`, pushed to `screenshots/pr-71`, with the table appended to #71's body.

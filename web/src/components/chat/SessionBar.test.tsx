@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionHeader, SessionSettings } from './SessionBar'
 
+const none = { cacheRead: 0, cacheWrite: 0 }
+
 describe('SessionSettings', () => {
   it('shows the mode and changes it', async () => {
     const onMode = vi.fn().mockResolvedValue(undefined)
@@ -29,13 +31,13 @@ describe('SessionSettings', () => {
 
 describe('SessionHeader', () => {
   it('names the state even where only the dot shows', () => {
-    render(<SessionHeader session="running" rateLimits={{}} onStop={vi.fn()} />)
+    render(<SessionHeader session="running" rateLimits={{}} usage={none} onStop={vi.fn()} />)
     expect(screen.getByText('Working')).toBeTruthy()
   })
 
   it('stops the session from the menu, which then closes', async () => {
     const onStop = vi.fn().mockResolvedValue(undefined)
-    render(<SessionHeader session="running" rateLimits={{}} onStop={onStop} />)
+    render(<SessionHeader session="running" rateLimits={{}} usage={none} onStop={onStop} />)
     expect(screen.queryByRole('menu')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'More' }))
     await userEvent.click(screen.getByRole('menuitem', { name: 'Stop session' }))
@@ -45,7 +47,7 @@ describe('SessionHeader', () => {
 
   it('works from the keyboard, and returns focus to the button', async () => {
     const onStop = vi.fn().mockResolvedValue(undefined)
-    render(<SessionHeader session="running" rateLimits={{}} onStop={onStop} />)
+    render(<SessionHeader session="running" rateLimits={{}} usage={none} onStop={onStop} />)
     const more = screen.getByRole('button', { name: 'More' })
     more.focus()
     await userEvent.keyboard('{Enter}')
@@ -54,23 +56,39 @@ describe('SessionHeader', () => {
     expect(document.activeElement).toBe(more)
   })
 
-  it('shows plan usage in the menu, and closes on Escape', async () => {
+  it('shows context and plan in the pill, details on click, and closes on Escape', async () => {
     render(
       <SessionHeader
         session="idle"
-        rateLimits={{ five_hour: { type: 'five_hour', status: 'allowed', utilization: 0.34 } }}
+        usage={{ context: 50_000, window: 200_000, cost: 1.234, cacheRead: 900, cacheWrite: 40 }}
+        rateLimits={{
+          five_hour: { type: 'five_hour', status: 'allowed', utilization: 0.34, resetsAt: 1 },
+          seven_day: { type: 'seven_day', status: 'allowed', utilization: 0.61 },
+        }}
         onStop={vi.fn()}
       />,
     )
-    await userEvent.click(screen.getByRole('button', { name: 'More' }))
+    const pill = screen.getByRole('button', { name: 'Context 25%, plan 61%' })
+    await userEvent.click(pill)
     expect(screen.getByText('34%')).toBeTruthy()
+    expect(screen.getByText('$1.23')).toBeTruthy()
+    expect(screen.getByText(/50,000 \/ 200,000/)).toBeTruthy()
+    expect(screen.getByText(/^resets /)).toBeTruthy()
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
   it('opens the files panel', async () => {
     const onFiles = vi.fn()
-    render(<SessionHeader session="idle" rateLimits={{}} onStop={vi.fn()} onFiles={onFiles} />)
+    render(
+      <SessionHeader
+        session="idle"
+        rateLimits={{}}
+        usage={none}
+        onStop={vi.fn()}
+        onFiles={onFiles}
+      />,
+    )
     await userEvent.click(screen.getByRole('button', { name: 'Files' }))
     expect(onFiles).toHaveBeenCalled()
   })

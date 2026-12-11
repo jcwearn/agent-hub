@@ -194,6 +194,45 @@ describe('Composer autocomplete', () => {
     expect(screen.queryByRole('listbox')).toBeNull()
   })
 
+  it('cycles the mode on Shift+Tab, even with suggestions open', async () => {
+    const onCycleMode = vi.fn().mockResolvedValue(undefined)
+    const onSend = vi.fn()
+    render(
+      <Composer
+        busy={false}
+        commands={commands}
+        onSend={onSend}
+        onInterrupt={vi.fn()}
+        onCycleMode={onCycleMode}
+      />,
+    )
+    const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
+    await userEvent.type(box, '/k3s')
+    await userEvent.keyboard('{Shift>}{Tab}{/Shift}')
+    expect(onCycleMode).toHaveBeenCalledTimes(1)
+    expect(box.value).toBe('/k3s')
+    expect(document.activeElement).toBe(box)
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('shows a failed mode change', async () => {
+    const onCycleMode = vi.fn().mockRejectedValue(new Error('no session'))
+    render(
+      <Composer busy={false} onSend={vi.fn()} onInterrupt={vi.fn()} onCycleMode={onCycleMode} />,
+    )
+    await userEvent.click(screen.getByRole('textbox', { name: 'Message' }))
+    await userEvent.keyboard('{Shift>}{Tab}{/Shift}')
+    expect((await screen.findByRole('alert')).textContent).toBe('no session')
+  })
+
+  it('leaves Shift+Tab to move focus without onCycleMode', async () => {
+    render(<Composer busy={false} onSend={vi.fn()} onInterrupt={vi.fn()} />)
+    const box = screen.getByRole('textbox', { name: 'Message' })
+    await userEvent.click(box)
+    await userEvent.keyboard('{Shift>}{Tab}{/Shift}')
+    expect(document.activeElement).not.toBe(box)
+  })
+
   it('closes on Escape and lets Enter send', async () => {
     const onSend = vi.fn().mockResolvedValue(undefined)
     render(<Composer busy={false} repos={repos} onSend={onSend} onInterrupt={vi.fn()} />)

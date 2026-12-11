@@ -50,6 +50,7 @@ export function Composer({
   onUpload,
   onSend,
   onInterrupt,
+  onCycleMode,
 }: {
   /** A turn is running. */
   busy: boolean
@@ -65,6 +66,8 @@ export function Composer({
   onUpload?: (file: File) => Promise<Attachment>
   onSend: (text: string, attachments: number[]) => Promise<void>
   onInterrupt: () => Promise<void>
+  /** Moves the thread to its next permission mode, on Shift+Tab. */
+  onCycleMode?: () => Promise<void>
 }) {
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
@@ -207,7 +210,21 @@ export function Composer({
     }
   }
 
+  const cycleMode = async (cycle: () => Promise<void>) => {
+    setError(null)
+    try {
+      await cycle()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Tab' && e.shiftKey && onCycleMode && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      void cycleMode(onCycleMode)
+      return
+    }
     if (open && !e.nativeEvent.isComposing) {
       const move = { ArrowDown: 1, ArrowUp: -1 }[e.key]
       if (move) {

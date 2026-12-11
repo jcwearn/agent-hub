@@ -196,6 +196,20 @@ export async function openPRs(): Promise<OpenPR[]> {
   return (await request<{ prs: OpenPR[] }>('GET', '/api/prs')).prs
 }
 
+/** One of the subscription's usage windows, as the credential proxy last saw it. */
+export interface PlanWindow {
+  type: string
+  status?: string
+  /** 0 to 1. */
+  utilization?: number
+  /** Milliseconds since the epoch. */
+  resetsAt?: number
+}
+
+export async function planUsage(): Promise<PlanWindow[]> {
+  return (await request<{ windows: PlanWindow[] }>('GET', '/api/usage/plan')).windows
+}
+
 export function resumeNow(threadId: number): Promise<void> {
   return command('POST', `/api/threads/${threadId}/resume`)
 }

@@ -1,9 +1,13 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionHeader, SessionSettings } from './SessionBar'
 
 const none = { cacheRead: 0, cacheWrite: 0 }
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('SessionSettings', () => {
   it('shows the mode and changes it', async () => {
@@ -104,6 +108,40 @@ describe('SessionHeader', () => {
     expect(screen.getByText(/^resets /)).toBeTruthy()
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('shows plan usage from the credential proxy over rate_limit_events', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            windows: [
+              {
+                type: 'five_hour',
+                status: 'allowed',
+                utilization: 0.42,
+                resetsAt: 1_765_400_000_000,
+              },
+              { type: 'seven_day', status: 'allowed', utilization: 0.07 },
+            ],
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    render(
+      <SessionHeader
+        session="running"
+        usage={{ context: 51_917, cacheRead: 0, cacheWrite: 0 }}
+        rateLimits={{ five_hour: { type: 'five_hour', status: 'allowed', utilization: 0.9 } }}
+        onStop={vi.fn()}
+      />,
+    )
+    const pill = await screen.findByRole('button', { name: 'Context —, plan 42%' })
+    expect(fetchMock).toHaveBeenCalledWith('/api/usage/plan', expect.anything())
+    await userEvent.click(pill)
+    expect(screen.getByText('7%')).toBeTruthy()
+    expect(screen.getByText(/once a turn ends/)).toBeTruthy()
   })
 
   it('opens the files panel', async () => {

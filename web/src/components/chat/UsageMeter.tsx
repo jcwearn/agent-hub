@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -5,6 +6,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { planUsage } from '@/lib/api'
 import type { RateLimit, Usage } from '@/lib/transcript'
 
 const windows: { type: string; label: string }[] = [
@@ -13,6 +15,35 @@ const windows: { type: string; label: string }[] = [
 ]
 
 const tokens = (n: number) => n.toLocaleString()
+
+/** How often plan usage is fetched again while the thread is open. */
+const REFRESH_MS = 60_000
+
+/** Plan usage from the credential proxy, which sees the subscription's
+ * headers the session CLI does not report. Fetched on mount, every minute,
+ * on focus and when the popover opens. */
+function usePlanUsage(): [Record<string, RateLimit>, () => void] {
+  const [plan, setPlan] = useState<Record<string, RateLimit>>({})
+  const load = useCallback(() => {
+    planUsage()
+      .then((seen) =>
+        setPlan(
+          Object.fromEntries(seen.map((w) => [w.type, { ...w, status: w.status || 'allowed' }])),
+        ),
+      )
+      .catch(() => {})
+  }, [])
+  useEffect(() => {
+    load()
+    const timer = setInterval(load, REFRESH_MS)
+    window.addEventListener('focus', load)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', load)
+    }
+  }, [load])
+  return [plan, load]
+}
 
 /** The header pill: how full the context is and how much of the plan is used,
  * with the details a click away. */
@@ -23,6 +54,9 @@ export function UsageMeter({
   usage: Usage
   rateLimits: Record<string, RateLimit>
 }) {
+  const [proxyLimits, refresh] = usePlanUsage()
+  // The proxy's snapshot wins; rate_limit_events are kept in case the CLI sends them.
+  rateLimits = { ...rateLimits, ...proxyLimits }
   const ctx =
     usage.context !== undefined && usage.window
       ? `${Math.round((usage.context / usage.window) * 100)}%`
@@ -33,7 +67,7 @@ export function UsageMeter({
   const plan = utils.length > 0 ? `${Math.round(Math.max(...utils) * 100)}%` : '—'
 
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(open) => open && refresh()}>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
@@ -62,6 +96,11 @@ export function UsageMeter({
           <dt className="text-muted-foreground">Cache write</dt>
           <dd className="text-right tabular-nums">{tokens(usage.cacheWrite)}</dd>
         </dl>
+        {(usage.cost === undefined || !usage.window) && (
+          <p className="px-2 pb-2 text-xs text-muted-foreground">
+            Cost and context window show once a turn ends.
+          </p>
+        )}
         {utils.length > 0 && <DropdownMenuSeparator />}
         <PlanUsage rateLimits={rateLimits} />
       </DropdownMenuContent>

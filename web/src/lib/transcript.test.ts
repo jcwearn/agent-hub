@@ -455,6 +455,15 @@ describe('transcript', () => {
     expect(t.mode).toBe('default')
   })
 
+  it("forgets the reported mode when the session ends, so the thread's shows", () => {
+    for (const state of ['stopped', 'crashed']) {
+      let t = reduce(emptyTranscript, ev('agent_state', { turn: 'idle', tasks: [], mode: 'plan' }))
+      expect(t.mode).toBe('plan')
+      t = reduce(t, ev('session', { state }))
+      expect(t.mode).toBe('')
+    }
+  })
+
   it('shows a policy refusal as a notice', () => {
     seq = 0
     const t = fold(

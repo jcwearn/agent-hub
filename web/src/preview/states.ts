@@ -442,6 +442,63 @@ export const states: PreviewState[] = [
     repos: REPOS,
   },
   {
+    name: 'usage-meter',
+    description: 'The context and usage popover open (opened by the screenshot script)',
+    title: 'HTTP client retries',
+    events: [
+      ...conversation,
+      {
+        kind: 'sdk',
+        payload: {
+          type: 'assistant',
+          message: {
+            content: [{ type: 'text', text: 'All tests pass now.' }],
+            usage: {
+              input_tokens: 12,
+              cache_read_input_tokens: 84_210,
+              cache_creation_input_tokens: 3_400,
+            },
+          },
+        },
+      },
+      {
+        kind: 'sdk',
+        payload: {
+          type: 'result',
+          subtype: 'success',
+          total_cost_usd: 1.87,
+          usage: { cache_read_input_tokens: 1_204_331, cache_creation_input_tokens: 96_120 },
+          modelUsage: { 'claude-opus-5-5': { contextWindow: 200_000 } },
+        },
+      },
+      {
+        kind: 'sdk',
+        payload: {
+          type: 'rate_limit_event',
+          rate_limit_info: {
+            rateLimitType: 'five_hour',
+            status: 'allowed',
+            utilization: 0.34,
+            resetsAt: 1_765_400_000,
+          },
+        },
+      },
+      {
+        kind: 'sdk',
+        payload: {
+          type: 'rate_limit_event',
+          rate_limit_info: {
+            rateLimitType: 'seven_day',
+            status: 'allowed',
+            utilization: 0.61,
+            resetsAt: 1_765_900_000,
+          },
+        },
+      },
+    ],
+    repos: REPOS,
+  },
+  {
     name: 'long-composer',
     description: 'A long message being typed (typed by the screenshot script)',
     title: 'New thread',

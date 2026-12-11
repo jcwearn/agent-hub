@@ -138,6 +138,7 @@ export function ChatView({
           session={transcript.session}
           reason={transcript.sessionReason}
           rateLimits={transcript.rateLimits}
+          usage={transcript.usage}
           onStop={() => stopSession(id)}
           onFiles={() => setFilesOpen(true)}
         />

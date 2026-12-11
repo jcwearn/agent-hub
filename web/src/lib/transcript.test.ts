@@ -609,3 +609,44 @@ describe('thread_title', () => {
     )
   })
 })
+
+describe('usage', () => {
+  const assistant = (input: number, read: number, write: number, parent?: string): Action =>
+    ev('sdk', {
+      type: 'assistant',
+      parent_tool_use_id: parent ?? null,
+      message: {
+        content: [],
+        usage: {
+          input_tokens: input,
+          cache_read_input_tokens: read,
+          cache_creation_input_tokens: write,
+        },
+      },
+    })
+  const result = (cost: number, read: number, write: number): Action =>
+    ev('sdk', {
+      type: 'result',
+      subtype: 'success',
+      total_cost_usd: cost,
+      usage: { cache_read_input_tokens: read, cache_creation_input_tokens: write },
+      modelUsage: { a: { contextWindow: 200_000 }, b: { contextWindow: 1_000_000 } },
+    })
+
+  it('takes context from the last main-thread message and ignores subagents', () => {
+    const t = fold(assistant(10, 1000, 200), assistant(5, 90_000, 9_000, 'toolu_1'))
+    expect(t.usage.context).toBe(1210)
+  })
+
+  it('takes the window from modelUsage and sums cache totals', () => {
+    const t = fold(result(0.5, 100, 10), result(0.8, 50, 5))
+    expect(t.usage.window).toBe(1_000_000)
+    expect(t.usage.cacheRead).toBe(150)
+    expect(t.usage.cacheWrite).toBe(15)
+  })
+
+  it('sums cost across SDK queries, whose totals restart from zero', () => {
+    const t = fold(result(0.5, 0, 0), result(0.8, 0, 0), result(0.2, 0, 0))
+    expect(t.usage.cost).toBeCloseTo(1.0)
+  })
+})

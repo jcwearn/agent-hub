@@ -158,12 +158,27 @@ export interface Transcript {
   turnStartedAt?: string
   tasks: Task[]
   rateLimits: Record<string, RateLimit>
+  usage: Usage
   /** The session's slash commands, from its last init. */
   slashCommands: string[]
   /** The workspace as last reported: the thread's repos and their skills. */
   workspace: { repos: WorkspaceRepo[]; skills: RepoSkill[] }
   /** A title the controller gave the thread from its first message. */
   title?: string
+}
+
+/** Context and spend, from the SDK's own usage numbers. */
+export interface Usage {
+  /** Tokens in the last main-thread request: input + cache read + cache write. */
+  context?: number
+  /** The model's context window, from the last result's modelUsage. */
+  window?: number
+  /** Session cost in USD, summed across SDK queries. */
+  cost?: number
+  /** The current query's cumulative total_cost_usd, to tell a new query by a drop. */
+  queryCost?: number
+  cacheRead: number
+  cacheWrite: number
 }
 
 export const emptyTranscript: Transcript = {
@@ -175,6 +190,7 @@ export const emptyTranscript: Transcript = {
   turnId: null,
   tasks: [],
   rateLimits: {},
+  usage: { cacheRead: 0, cacheWrite: 0 },
   slashCommands: [],
   workspace: { repos: [], skills: [] },
 }
@@ -527,6 +543,16 @@ function sdk(t: Transcript, seq: number, m: Obj) {
   switch (m.type) {
     case 'assistant': {
       t.streaming = ''
+      const u = obj(obj(m.message).usage)
+      if (num(u.input_tokens) !== undefined) {
+        t.usage = {
+          ...t.usage,
+          context:
+            num(u.input_tokens)! +
+            (num(u.cache_read_input_tokens) ?? 0) +
+            (num(u.cache_creation_input_tokens) ?? 0),
+        }
+      }
       const content = obj(m.message).content
       if (!Array.isArray(content)) return
       content.forEach((raw, i) => {
@@ -585,6 +611,25 @@ function sdk(t: Transcript, seq: number, m: Obj) {
         }))
       }
       break
+    case 'result': {
+      const u = obj(m.usage)
+      const windows = Object.values(obj(m.modelUsage))
+        .map((mu) => num(obj(mu).contextWindow))
+        .filter((w): w is number => w !== undefined)
+      const next = { ...t.usage }
+      if (windows.length > 0) next.window = Math.max(...windows)
+      next.cacheRead += num(u.cache_read_input_tokens) ?? 0
+      next.cacheWrite += num(u.cache_creation_input_tokens) ?? 0
+      const qc = num(m.total_cost_usd)
+      if (qc !== undefined) {
+        const prev = next.queryCost ?? 0
+        // total_cost_usd counts from the start of one SDK query; a drop means a new one.
+        next.cost = (next.cost ?? 0) + (qc >= prev ? qc - prev : qc)
+        next.queryCost = qc
+      }
+      t.usage = next
+      break
+    }
     case 'rate_limit_event': {
       const info = obj(m.rate_limit_info)
       const type = str(info.rateLimitType)

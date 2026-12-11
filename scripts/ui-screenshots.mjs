@@ -23,6 +23,10 @@ const actions = {
     await page.getByRole('tab', { name: /changes/i }).click()
     await page.getByText('retry_test.go').first().waitFor()
   },
+  'usage-meter': async (page) => {
+    await page.getByRole('button', { name: /^context /i }).click()
+    await page.getByText('Session cost').waitFor()
+  },
   'long-composer': async (page) => {
     const text = Array.from(
       { length: 6 },

@@ -5,12 +5,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Tooltip } from '@/components/ui/tooltip'
 import type { Mode } from '@/lib/api'
-import type { RateLimit, SessionState, Task } from '@/lib/transcript'
+import type { RateLimit, SessionState, Task, Usage } from '@/lib/transcript'
+import { UsageMeter } from './UsageMeter'
 
 /** Models offered in the picker. The empty value leaves agent-config's
  * default. */
@@ -39,23 +39,20 @@ const states: Record<SessionState, { label: string; dot: string }> = {
   crashed: { label: 'Crashed', dot: 'bg-destructive' },
 }
 
-const windows: { type: string; label: string }[] = [
-  { type: 'five_hour', label: '5h' },
-  { type: 'seven_day', label: '7d' },
-]
-
 /** The thread header's session controls: state, files, and a menu with the
  * rarely needed rest. */
 export function SessionHeader({
   session,
   reason,
   rateLimits,
+  usage,
   onStop,
   onFiles,
 }: {
   session: SessionState
   reason?: string
   rateLimits: Record<string, RateLimit>
+  usage: Usage
   onStop: () => Promise<void>
   /** Opens the workspace's files and changes. */
   onFiles?: () => void
@@ -73,6 +70,7 @@ export function SessionHeader({
           <span className="sr-only md:not-sr-only">{s.label}</span>
         </span>
       </Tooltip>
+      <UsageMeter usage={usage} rateLimits={rateLimits} />
       {onFiles && (
         <Tooltip label="Files and changes">
           <Button
@@ -108,11 +106,7 @@ export function SessionHeader({
               Stop session
             </DropdownMenuItem>
           )}
-          {live && Object.keys(rateLimits).length > 0 && <DropdownMenuSeparator />}
-          <Usage rateLimits={rateLimits} />
-          {!live && Object.keys(rateLimits).length === 0 && (
-            <p className="px-2 py-2 text-sm text-muted-foreground">No session running.</p>
-          )}
+          {!live && <p className="px-2 py-2 text-sm text-muted-foreground">No session running.</p>}
         </DropdownMenuContent>
       </DropdownMenu>
       {error && (
@@ -195,39 +189,6 @@ export function SessionSettings({
           aria-hidden
         />
       </span>
-    </div>
-  )
-}
-
-/** Plan usage per window, from the latest rate_limit_event: tokens spent as a
- * share of the window, never dollars. */
-function Usage({ rateLimits }: { rateLimits: Record<string, RateLimit> }) {
-  const shown = windows.filter((w) => rateLimits[w.type]?.utilization !== undefined)
-  if (shown.length === 0) return null
-  return (
-    <div className="space-y-1 px-2 py-2 text-xs" aria-label="Plan usage">
-      <p className="text-muted-foreground">Plan usage</p>
-      {shown.map((w) => {
-        const r = rateLimits[w.type]
-        const pct = Math.round((r.utilization ?? 0) * 100)
-        const resets = r.resetsAt ? `, resets ${new Date(r.resetsAt).toLocaleString()}` : ''
-        return (
-          <span
-            key={w.type}
-            className="flex items-center gap-2"
-            title={`${w.label} window: ${pct}% used${resets}`}
-          >
-            <span className="w-6 text-muted-foreground">{w.label}</span>
-            <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-              <span
-                className={`block h-full ${r.status === 'allowed' ? 'bg-foreground/60' : 'bg-destructive'}`}
-                style={{ width: `${Math.min(pct, 100)}%` }}
-              />
-            </span>
-            <span>{pct}%</span>
-          </span>
-        )
-      })}
     </div>
   )
 }

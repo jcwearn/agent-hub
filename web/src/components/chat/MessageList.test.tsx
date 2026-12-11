@@ -5,6 +5,16 @@ import { MessageList } from './MessageList'
 import { elapsed, group } from './steps'
 
 describe('MessageList', () => {
+  it('marks where a new session starts', () => {
+    const items: Item[] = [
+      { kind: 'text', key: 'a', text: 'Done.' },
+      { kind: 'session', key: 9, state: 'new' },
+    ]
+    render(<MessageList threadId={1} items={items} streaming="" />)
+    expect(screen.getByRole('separator', { name: 'New session' })).toBeTruthy()
+    expect(screen.queryByText(/The next message starts a new one/)).toBeNull()
+  })
+
   it("shows a handoff as its card only, without the tool's own call", () => {
     const items: Item[] = [
       {

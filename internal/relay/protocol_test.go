@@ -78,6 +78,7 @@ func TestDownFramesMatchFixtures(t *testing.T) {
 		ackFrame{Type: "ack", Seq: 7},
 		userFrame{Type: "user", MessageID: 42, Text: "Fix the failing test"},
 		interruptFrame{Type: "interrupt"},
+		newSessionFrame{Type: "new_session"},
 		stopTaskFrame{Type: "stop_task", TaskID: "task-1"},
 		setModelFrame{Type: "set_model", Model: &model},
 		setModelFrame{Type: "set_model"},

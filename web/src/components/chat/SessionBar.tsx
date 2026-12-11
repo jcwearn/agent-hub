@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, Ellipsis, FolderTree, Square } from 'lucide-react'
+import { ChevronDown, Ellipsis, FolderTree, RotateCcw, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -47,6 +47,7 @@ export function SessionHeader({
   rateLimits,
   usage,
   onStop,
+  onNewSession,
   onFiles,
 }: {
   session: SessionState
@@ -54,12 +55,22 @@ export function SessionHeader({
   rateLimits: Record<string, RateLimit>
   usage: Usage
   onStop: () => Promise<void>
+  /** Starts the session over in this thread, without its context. */
+  onNewSession?: () => Promise<void>
   /** Opens the workspace's files and changes. */
   onFiles?: () => void
 }) {
   const [error, setError] = useState<string | null>(null)
   const live = session === 'starting' || session === 'running' || session === 'idle'
   const s = states[session]
+  const run = (action: () => Promise<void>) => async () => {
+    setError(null)
+    try {
+      await action()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
 
   return (
     <div className="ml-auto flex shrink-0 items-center gap-1 text-xs">
@@ -91,17 +102,14 @@ export function SessionHeader({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">
+          {onNewSession && (session === 'running' || session === 'idle') && (
+            <DropdownMenuItem onSelect={run(onNewSession)}>
+              <RotateCcw aria-hidden />
+              New session
+            </DropdownMenuItem>
+          )}
           {live && (
-            <DropdownMenuItem
-              onSelect={async () => {
-                setError(null)
-                try {
-                  await onStop()
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : String(err))
-                }
-              }}
-            >
+            <DropdownMenuItem onSelect={run(onStop)}>
               <Square aria-hidden />
               Stop session
             </DropdownMenuItem>

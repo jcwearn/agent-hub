@@ -1,24 +1,55 @@
 import { useState } from 'react'
 import { ClipboardList } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { decidePermission, newSession, sendMessage, setMode } from '@/lib/api'
+import type { Usage } from '@/lib/transcript'
 import { cn } from '@/lib/utils'
 import { CardFrame, Footer, type Permission } from './PermissionCard'
 import { Prose } from './Prose'
-import { isLong, planText } from './cards'
+import { FRESH_AT, FRESH_DENY, freshMessage, isLong, planText } from './cards'
 import { useDecision } from './decision'
 
 /** Plan approval, as in Claude Code: approve (staying in the default mode,
  * where edits ask), approve and auto-accept edits, or keep planning with
  * feedback. A reply typed in the composer while this is open counts as
- * keep planning too (ChatView). */
-export function PlanCard({ threadId, item }: { threadId: number; item: Permission }) {
-  const { sending, error, decide } = useDecision(threadId, item.id)
+ * keep planning too (ChatView). Once the context is FRESH_AT full, it also
+ * offers to approve in a fresh session, which starts with the plan. */
+export function PlanCard({
+  threadId,
+  item,
+  usage,
+}: {
+  threadId: number
+  item: Permission
+  usage?: Usage
+}) {
+  const { sending: deciding, error: decideError, decide } = useDecision(threadId, item.id)
+  const [starting, setStarting] = useState(false)
+  const [freshError, setFreshError] = useState<string | null>(null)
+  const sending = deciding || starting
+  const error = decideError ?? freshError
+  const fresh = !!usage?.context && !!usage.window && usage.context / usage.window >= FRESH_AT
   const [feedback, setFeedback] = useState<string | null>(null)
   const [all, setAll] = useState(false)
   const open = !item.decision && !item.expired
   const d = item.decision
   const text = planText(item.input)
   const long = isLong(text)
+  // End the planning session's turn, leave plan mode, then start over with
+  // the plan as the first message.
+  const approveFresh = async () => {
+    setStarting(true)
+    setFreshError(null)
+    try {
+      await decidePermission(threadId, item.id, { allow: false, message: FRESH_DENY })
+      await setMode(threadId, 'acceptEdits')
+      await newSession(threadId)
+      await sendMessage(threadId, crypto.randomUUID(), freshMessage(text))
+    } catch (err) {
+      setFreshError(err instanceof Error ? err.message : String(err))
+      setStarting(false)
+    }
+  }
   const done = (
     <>
       <ClipboardList className="size-4 shrink-0" aria-hidden />
@@ -30,7 +61,9 @@ export function PlanCard({ threadId, item }: { threadId: number; item: Permissio
               : d.mode === 'acceptEdits'
                 ? 'Plan approved, auto-accepting edits'
                 : 'Plan approved'
-            : `Kept planning${d.message ? `: ${d.message}` : ''}`
+            : d.message === FRESH_DENY
+              ? 'Plan approved in a new session'
+              : `Kept planning${d.message ? `: ${d.message}` : ''}`
           : 'Plan (no longer waiting)'}
         {d?.by && ` (${d.by})`}
       </span>
@@ -66,8 +99,14 @@ export function PlanCard({ threadId, item }: { threadId: number; item: Permissio
       )}
       {open && feedback === null && (
         <div className="mt-3 flex flex-wrap gap-2">
+          {fresh && (
+            <Button size="sm" disabled={sending} onClick={approveFresh}>
+              Approve in fresh session
+            </Button>
+          )}
           <Button
             size="sm"
+            variant={fresh ? 'secondary' : 'default'}
             disabled={sending}
             onClick={() => decide({ allow: true, mode: 'auto' })}
           >

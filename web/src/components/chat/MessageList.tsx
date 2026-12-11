@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Bot, ChevronRight, CircleAlert, FileText, LoaderCircle } from 'lucide-react'
 import { attachmentUrl, isImage, type Attachment } from '@/lib/api'
-import type { Item } from '@/lib/transcript'
+import type { Item, Usage } from '@/lib/transcript'
 import { HandoffCard } from './HandoffCard'
 import { SecretCard } from './SecretCard'
 import { PermissionCard } from './PermissionCard'
@@ -17,9 +17,12 @@ export function MessageList({
   items,
   streaming,
   working,
+  usage,
 }: {
   threadId: number
   items: Item[]
+  /** For the plan card's offer of a fresh session. */
+  usage?: Usage
   streaming: string
   /** While a turn runs: what the agent is doing, and since when. */
   working?: { activity: string; since?: string }
@@ -33,7 +36,7 @@ export function MessageList({
           </li>
         ) : (
           <li key={key(entry)} className={entry.kind === 'user' ? 'mt-5 first:mt-0' : undefined}>
-            <Entry threadId={threadId} item={entry} />
+            <Entry threadId={threadId} item={entry} usage={usage} />
           </li>
         ),
       )}
@@ -151,7 +154,7 @@ function key(item: Item): string {
   }
 }
 
-function Entry({ threadId, item }: { threadId: number; item: Item }) {
+function Entry({ threadId, item, usage }: { threadId: number; item: Item; usage?: Usage }) {
   switch (item.kind) {
     case 'user':
       return (
@@ -173,7 +176,7 @@ function Entry({ threadId, item }: { threadId: number; item: Item }) {
     case 'permission':
       switch (item.toolName) {
         case 'ExitPlanMode':
-          return <PlanCard threadId={threadId} item={item} />
+          return <PlanCard threadId={threadId} item={item} usage={usage} />
         case 'AskUserQuestion':
           return <QuestionCard threadId={threadId} item={item} />
         default:
@@ -203,6 +206,19 @@ function Entry({ threadId, item }: { threadId: number; item: Item }) {
     case 'resume':
       return <ResumeNotice threadId={threadId} item={item} />
     case 'session':
+      if (item.state === 'new') {
+        return (
+          <div
+            role="separator"
+            aria-label="New session"
+            className="my-3 flex items-center gap-3 text-xs text-muted-foreground"
+          >
+            <span className="h-px flex-1 bg-border" />
+            New session
+            <span className="h-px flex-1 bg-border" />
+          </div>
+        )
+      }
       return (
         <Notice error={item.state === 'crashed'}>
           {item.state === 'crashed' ? 'The session crashed' : 'The session stopped'}

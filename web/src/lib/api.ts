@@ -279,6 +279,12 @@ export function stopSession(threadId: number): Promise<void> {
   return command('POST', `/api/threads/${threadId}/session/stop`)
 }
 
+/** Starts the live session over without resume: the transcript, workspace
+ * and pull requests stay. */
+export function newSession(threadId: number): Promise<void> {
+  return command('POST', `/api/threads/${threadId}/session/new`)
+}
+
 // The live session's workspace. Without a live session these answer 409.
 
 export interface FileEntry {

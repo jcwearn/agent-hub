@@ -462,6 +462,9 @@ func TestAgentStartedTurnAndControls(t *testing.T) {
 	if code, _ := r.call(t, http.MethodPost, "/interrupt", ""); code != http.StatusConflict {
 		t.Errorf("interrupt with no host = %d, want 409", code)
 	}
+	if code, _ := r.call(t, http.MethodPost, "/session/new", ""); code != http.StatusConflict {
+		t.Errorf("new session with no host = %d, want 409", code)
+	}
 
 	h := r.connect(t, 0)
 	live := r.subscribe(t, "")
@@ -485,6 +488,20 @@ func TestAgentStartedTurnAndControls(t *testing.T) {
 	}
 	if f := h.read(t); f["type"] != "interrupt" {
 		t.Errorf("frame = %v", f)
+	}
+
+	// A new session goes to the host and leaves a divider in the transcript.
+	if code, body := r.call(t, http.MethodPost, "/session/new", ""); code != http.StatusNoContent {
+		t.Fatalf("new session = %d %s", code, body)
+	}
+	if f := h.read(t); f["type"] != "new_session" {
+		t.Errorf("frame = %v", f)
+	}
+	divider := live.expect(t, sessions.EventSession)
+	var p map[string]any
+	_ = json.Unmarshal(divider[0].stored().Payload, &p)
+	if p["state"] != "new" {
+		t.Errorf("divider payload = %v", p)
 	}
 	h.sdk(t, `{"type":"result","subtype":"error_during_execution","is_error":true}`)
 	ended := live.expect(t, relay.EventSDK, store.EventTurnEnded)
@@ -674,15 +691,17 @@ func TestChatRequestChecks(t *testing.T) {
 			t.Errorf("%s %s = %d %s, want %d", c.method, c.path, code, body, c.want)
 		}
 	}
-	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("%s/api/threads/999/interrupt", r.ui), http.NoBody)
-	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusNotFound {
-		t.Errorf("missing thread: %v %v", resp, err)
-	} else {
-		_ = resp.Body.Close()
+	for _, path := range []string{"interrupt", "session/new"} {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("%s/api/threads/999/%s", r.ui, path), http.NoBody)
+		if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusNotFound {
+			t.Errorf("missing thread %s: %v %v", path, resp, err)
+		} else {
+			_ = resp.Body.Close()
+		}
 	}
 
 	// Cross-origin writes are refused, like the rest of the API.
-	req, _ = http.NewRequestWithContext(t.Context(), http.MethodPost, r.path("/interrupt"), http.NoBody)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, r.path("/interrupt"), http.NoBody)
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FRESH_DENY } from './cards'
 import { PlanCard } from './PlanCard'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -43,6 +44,58 @@ describe('PlanCard', () => {
     render(<PlanCard threadId={3} item={plan} />)
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(body()).toEqual({ allow: true, mode: 'default' })
+  })
+
+  it('offers a fresh session only once the context is half full', () => {
+    const { unmount } = render(
+      <PlanCard
+        threadId={3}
+        item={plan}
+        usage={{ context: 40_000, window: 200_000, cacheRead: 0, cacheWrite: 0 }}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Approve in fresh session' })).toBeNull()
+    unmount()
+    render(
+      <PlanCard
+        threadId={3}
+        item={plan}
+        usage={{ context: 120_000, window: 200_000, cacheRead: 0, cacheWrite: 0 }}
+      />,
+    )
+    expect(screen.getAllByRole('button')[0]?.textContent).toBe('Approve in fresh session')
+  })
+
+  it('approves in a fresh session: ends the turn, leaves plan mode, starts over with the plan', async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url.endsWith('/mode') ? Response.json({ id: 3 }) : new Response(null, { status: 204 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const withPath = {
+      ...plan,
+      input: { plan: '# Add a README\n\nTrack it in docs/plans/readme/progress.md' },
+    }
+    render(
+      <PlanCard
+        threadId={3}
+        item={withPath}
+        usage={{ context: 150_000, window: 200_000, cacheRead: 0, cacheWrite: 0 }}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Approve in fresh session' }))
+    const calls = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(
+      ([url, init]) => [url, init.body ? JSON.parse(init.body as string) : undefined],
+    )
+    expect(calls.map(([url]) => url)).toEqual([
+      '/api/threads/3/permissions/plan-1',
+      '/api/threads/3/mode',
+      '/api/threads/3/session/new',
+      '/api/threads/3/messages',
+    ])
+    expect(calls[0][1]).toEqual({ allow: false, message: FRESH_DENY })
+    expect(calls[1][1]).toEqual({ mode: 'acceptEdits' })
+    expect(calls[3][1].text).toContain('# Add a README')
+    expect(calls[3][1].text).toContain('keep docs/plans/readme/progress.md up to date')
   })
 
   it('keeps planning with the feedback', async () => {

@@ -261,6 +261,10 @@ type interruptFrame struct {
 	Type string `json:"type"`
 }
 
+type newSessionFrame struct {
+	Type string `json:"type"`
+}
+
 type stopTaskFrame struct {
 	Type   string `json:"type"`
 	TaskID string `json:"taskId"`

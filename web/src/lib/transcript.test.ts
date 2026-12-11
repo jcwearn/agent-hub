@@ -649,4 +649,18 @@ describe('usage', () => {
     const t = fold(result(0.5, 0, 0), result(0.8, 0, 0), result(0.2, 0, 0))
     expect(t.usage.cost).toBeCloseTo(1.0)
   })
+
+  it('starts context over at a new session, keeping cost and cache totals', () => {
+    const t = fold(
+      assistant(10, 90_000, 2_000),
+      result(0.8, 100, 10),
+      ev('session', { state: 'new' }),
+    )
+    expect(t.usage.context).toBeUndefined()
+    expect(t.usage.window).toBe(1_000_000)
+    expect(t.usage.cost).toBeCloseTo(0.8)
+    expect(t.usage.cacheRead).toBe(100)
+    expect(t.items.at(-1)).toMatchObject({ kind: 'session', state: 'new' })
+    expect(t.session).not.toBe('stopped')
+  })
 })

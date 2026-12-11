@@ -127,6 +127,34 @@ const conversation: Ev[] = [
   idle(),
 ]
 
+// A planning session that has used most of its context window.
+const fullContext: Ev[] = [
+  {
+    kind: 'sdk',
+    payload: {
+      type: 'assistant',
+      message: {
+        content: [],
+        usage: {
+          input_tokens: 9,
+          cache_read_input_tokens: 131_500,
+          cache_creation_input_tokens: 2_100,
+        },
+      },
+    },
+  },
+  {
+    kind: 'sdk',
+    payload: {
+      type: 'result',
+      subtype: 'success',
+      total_cost_usd: 3.42,
+      usage: { cache_read_input_tokens: 2_310_400, cache_creation_input_tokens: 141_900 },
+      modelUsage: { 'claude-opus-5-5': { contextWindow: 200_000 } },
+    },
+  },
+]
+
 const plan = [
   '# Plan: retries with backoff',
   '',
@@ -277,6 +305,63 @@ export const states: PreviewState[] = [
     events: [
       ...conversation.slice(0, 7).map((e) => (e.kind === 'agent_state' ? running('plan') : e)),
       ask('p1', 'ExitPlanMode', { plan }),
+    ],
+  },
+  {
+    name: 'plan-fresh',
+    description:
+      'A plan waiting for approval with the context past half full: it offers a fresh session',
+    title: 'HTTP client retries',
+    mode: 'plan',
+    events: [
+      ...conversation.slice(0, 7).map((e) => (e.kind === 'agent_state' ? running('plan') : e)),
+      ...fullContext,
+      ask('p1', 'ExitPlanMode', { plan }),
+    ],
+  },
+  {
+    name: 'new-session',
+    description:
+      'A plan approved in a fresh session: the divider, then the plan as its first message',
+    title: 'HTTP client retries',
+    events: [
+      ...conversation.slice(0, 7).map((e) => (e.kind === 'agent_state' ? running('plan') : e)),
+      ...fullContext,
+      ask('p1', 'ExitPlanMode', { plan }),
+      {
+        kind: 'permission_decision',
+        payload: {
+          id: 'p1',
+          allow: false,
+          message: 'Approved; the work continues in a fresh session.',
+          by: 'you@example.com',
+        },
+      },
+      ended(1),
+      { kind: 'session', payload: { state: 'new', by: 'you@example.com' } },
+      ...user(
+        2,
+        // Shortened so the divider stays in view; the real message is the whole plan.
+        '# Plan: retries with backoff\n\n1. Add a backoff helper.\n2. Retry idempotent requests.\n\n---\nThis plan was approved in a new session. Implement it, and keep docs/plans/http-retries/progress.md up to date as you go.',
+      ),
+      turn(2),
+      running(),
+      {
+        kind: 'sdk',
+        payload: {
+          type: 'assistant',
+          message: {
+            content: [
+              { type: 'text', text: 'Starting with the backoff helper in `client/retry.go`.' },
+            ],
+            usage: {
+              input_tokens: 6,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 21_400,
+            },
+          },
+        },
+      },
     ],
   },
   {

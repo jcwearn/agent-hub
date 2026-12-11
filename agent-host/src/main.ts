@@ -1,7 +1,7 @@
 // agent-host: runs one Claude Agent SDK session in a session pod and relays it
 // to the controller. Configuration comes from the pod spec the controller
 // renders (internal/sessions).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { query, type PermissionMode } from '@anthropic-ai/claude-agent-sdk'
@@ -106,6 +106,7 @@ const host: Host = new Host({
   },
   send: (frame) => relay.send(frame),
   saveSessionId: (id) => writeFileSync(sessionFile, id),
+  clearSessionId: () => rmSync(sessionFile, { force: true }),
 })
 
 relay = new Relay({

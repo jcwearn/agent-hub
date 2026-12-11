@@ -1,11 +1,11 @@
 # Progress: Thread cleanup
 
-## Current Status: In Progress
+## Current Status: Complete
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
 | 1. Soft delete, restore, purge | Complete | 2026-12-11 | #86 |
-| 2. Stop stalled sessions | In Review | 2026-12-11 | #87, `SESSION_STALL_TIMEOUT` (1h) |
+| 2. Stop stalled sessions | Complete | 2026-12-11 | #87, `SESSION_STALL_TIMEOUT` (1h) |
 
 ## Handoff Notes
 Phase 1 follows the reviewed design in plan.md. Two fresh reviews found no

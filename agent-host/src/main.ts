@@ -57,6 +57,11 @@ const sdkVersion = (JSON.parse(readFileSync(sdkPackage, 'utf8')) as { version: s
 const env: Record<string, string | undefined> = {
   ...process.env,
   CLAUDE_AGENT_SDK_CLIENT_APP: 'agent-hub',
+  // Smaller Read and MCP results (CLI defaults are 25000 tokens); the pod's
+  // own env wins.
+  CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS:
+    process.env.CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS ?? '15000',
+  MAX_MCP_OUTPUT_TOKENS: process.env.MAX_MCP_OUTPUT_TOKENS ?? '15000',
 }
 delete env.SESSION_TOKEN
 
@@ -101,6 +106,9 @@ const host: Host = new Host({
     skills: 'all',
     model: process.env.MODEL || undefined,
     env,
+    // Compact well before the model's window fills, and keep long Bash output
+    // (default 30000 chars) in a file with a preview instead of in context.
+    settings: { autoCompactWindow: 200_000, bashOutputMaxChars: 12_000 },
     stderr: (line) => process.stderr.write(line),
     allowedTools: agentHubTools,
   },

@@ -6,8 +6,8 @@
 |-------|--------|---------|-------|
 | 1. Merged button | Complete | 2026-12-10 | #75. Merge kind on handoff cards (migration 0016), await_merge tool, GitHub check before answering |
 | 2. Context and usage meter | Complete | 2026-12-10 | #76. Header pill + popover, computed client-side from stored SDK events; no backend change |
-| 3. New session per plan | In Review | 2026-12-10 | `session/new` API + host frame, menu item, transcript divider, "Start in a fresh session" box on the plan card, ticked by default at ≥50% context |
-| 4. Token streamlining | Not Started | — | — |
+| 3. New session per plan | Complete | 2026-12-10 | `session/new` API + host frame, menu item, transcript divider, "Start in a fresh session" box on the plan card, ticked by default at ≥50% context. #77 |
+| 4. Token streamlining | In Review | 2026-12-10 | Workspace CLAUDE.md context guidance; SDK settings autoCompactWindow 200k, bashOutputMaxChars 12k; Read/MCP output caps 15k tokens. Numbers still to measure |
 | 5. Screenshots in the session pod | Not Started | — | Chromium goes in the default image (decided 2026-12-10) |
 
 ## Handoff Notes
@@ -60,4 +60,24 @@ new session"), sets the mode that button names, calls `session/new`, then sends 
 progress.md (the `docs/plans/*/progress.md` path named in the plan, or a
 generic pointer) as the first message. Preview states: `plan-fresh`,
 `new-session`.
-Phase 4 is next.
+
+Phase 4 (`feat/token-streamlining`): checked against the pinned SDK 0.3.337
+(`sdk.d.ts` and the bundled CLI binary), not guessed:
+- `Options.settings` takes an inline `Settings` object. main.ts passes
+  `autoCompactWindow: 200_000` (tokens) and `bashOutputMaxChars: 12_000`
+  (default 30000, clamps 4000-128000; longer output goes to a file with a preview).
+- Env defaults in main.ts, overridable by the pod's env:
+  `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=15000`, `MAX_MCP_OUTPUT_TOKENS=15000`.
+- Not used: `taskOutputMaxChars` (deprecated, no effect) and
+  `AgentDefinition.autoCompactWindow` (subagents only).
+- Workspace CLAUDE.md (`workspace.ts`) now tells the agent to use
+  Read/Grep/Glob over Bash reads, narrow git output, and use Explore subagents
+  for broad searches.
+No Helm or image change was needed.
+
+Still to measure (needs a deployed pod): run one comparable plan step before
+and after this change and, from the usage meter popover (`transcript.usage`),
+record peak `context` and summed cache read for each. Baseline from the
+analysed Phase 6 thread: context 23k to 366k, about 40M cache read over 12
+turns. If 200k compacts too often for multi-PR plans, raise
+`autoCompactWindow` in main.ts.

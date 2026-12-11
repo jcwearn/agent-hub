@@ -166,6 +166,12 @@ export class Workspace {
         'person reviewing it can open it from the thread. If you need it merged before going on, ' +
         'call the await_merge tool and end your turn, instead of asking the user to type "merged".',
       '',
+      'Keep the context small: every tool result stays in it for the rest of the session. ' +
+        'Read files with Read (with offset and limit for large ones) and search with Grep and Glob, ' +
+        'not cat, sed, head, grep or find through Bash. Narrow git output: `git status --short`, ' +
+        '`git diff --stat`, `git log --oneline -n 20`, and path filters. For a broad search across ' +
+        'many files, use an Explore subagent so only its conclusion comes back.',
+      '',
       ...ready.map((r) => `- \`${r.dir}/\`: ${r.repo}`),
     ]
     for (const r of ready) {

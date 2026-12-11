@@ -13,11 +13,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/jcwearn/agent-hub/internal/broker"
+	"github.com/jcwearn/agent-hub/internal/credproxy"
 	"github.com/jcwearn/agent-hub/internal/github"
 	"github.com/jcwearn/agent-hub/internal/relay"
 	"github.com/jcwearn/agent-hub/internal/resume"
@@ -1331,4 +1333,37 @@ func TestResumeAfterUsageLimit(t *testing.T) {
 		t.Errorf("don't resume = %d", code)
 	}
 	live.expect(t, store.EventResumeCancelled)
+}
+
+func TestPlanUsage(t *testing.T) {
+	get := func(chat *Chat) credproxy.PlanUsage {
+		t.Helper()
+		srv := httptest.NewServer(New(nil, Options{Chat: chat}, fstest.MapFS{}).Handler())
+		defer srv.Close()
+		resp, err := http.Get(srv.URL + "/api/usage/plan")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var plan credproxy.PlanUsage
+		if err := json.NewDecoder(resp.Body).Decode(&plan); err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /api/usage/plan = %d, %v", resp.StatusCode, err)
+		}
+		return plan
+	}
+
+	if plan := get(nil); plan.Windows == nil || len(plan.Windows) != 0 {
+		t.Errorf("sessions off: %+v", plan)
+	}
+	if plan := get(&Chat{Plan: func() credproxy.PlanUsage { return credproxy.PlanUsage{} }}); plan.Windows == nil || len(plan.Windows) != 0 {
+		t.Errorf("none seen: %+v", plan)
+	}
+	u := 0.42
+	seen := time.Date(2026, 12, 11, 5, 0, 0, 0, time.UTC)
+	plan := get(&Chat{Plan: func() credproxy.PlanUsage {
+		return credproxy.PlanUsage{Windows: []credproxy.PlanWindow{{Type: "five_hour", Status: "allowed", Utilization: &u, ResetsAt: 1765400000000}}, Seen: seen}
+	}})
+	if len(plan.Windows) != 1 || *plan.Windows[0].Utilization != u || plan.Windows[0].ResetsAt != 1765400000000 || !plan.Seen.Equal(seen) {
+		t.Errorf("plan = %+v", plan)
+	}
 }

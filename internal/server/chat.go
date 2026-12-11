@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jcwearn/agent-hub/internal/broker"
+	"github.com/jcwearn/agent-hub/internal/credproxy"
 	"github.com/jcwearn/agent-hub/internal/github"
 	"github.com/jcwearn/agent-hub/internal/relay"
 	"github.com/jcwearn/agent-hub/internal/sessions"
@@ -99,6 +100,9 @@ type Chat struct {
 	// Titles, if set, writes a short title for a new thread after the first
 	// sentence has named it.
 	Titles Completer
+	// Plan, if set, is the subscription's plan usage as the credential
+	// proxy last saw it.
+	Plan func() credproxy.PlanUsage
 	// PingEvery is how often an idle event stream gets a comment line, to
 	// keep proxies from closing it. Zero means 20 seconds.
 	PingEvery time.Duration
@@ -140,6 +144,19 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/repos", s.listRepos)
 	mux.HandleFunc("GET /api/prs", s.openPRs)
+	mux.HandleFunc("GET /api/usage/plan", s.planUsage)
+}
+
+// planUsage answers the plan usage the credential proxy last saw; no
+// windows when it has seen none or sessions are off.
+func (s *Server) planUsage(w http.ResponseWriter, _ *http.Request) {
+	plan := credproxy.PlanUsage{Windows: []credproxy.PlanWindow{}}
+	if s.opts.Chat != nil && s.opts.Chat.Plan != nil {
+		if p := s.opts.Chat.Plan(); len(p.Windows) > 0 {
+			plan = p
+		}
+	}
+	writeJSON(w, http.StatusOK, plan)
 }
 
 // listRepos lists the repos a message can name: those the GitHub App is

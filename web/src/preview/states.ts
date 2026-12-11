@@ -1,7 +1,7 @@
 // Named UI states for the preview and its screenshots, each a thread's event
 // log as the controller would replay it. The data is made up: this repo is
 // public, so no real thread is copied here.
-import type { Mode, OpenPR, ThreadRepo } from '@/lib/api'
+import type { Mode, OpenPR, PlanWindow, ThreadRepo } from '@/lib/api'
 
 export interface PreviewState {
   name: string
@@ -15,6 +15,8 @@ export interface PreviewState {
   repos?: ThreadRepo[]
   /** Open pull requests for the sidebar's To review section. */
   prs?: OpenPR[]
+  /** Plan usage windows, as the credential proxy reports them. */
+  plan?: PlanWindow[]
 }
 
 type Ev = PreviewState['events'][number]
@@ -598,32 +600,12 @@ export const states: PreviewState[] = [
           modelUsage: { 'claude-opus-5-5': { contextWindow: 200_000 } },
         },
       },
-      {
-        kind: 'sdk',
-        payload: {
-          type: 'rate_limit_event',
-          rate_limit_info: {
-            rateLimitType: 'five_hour',
-            status: 'allowed',
-            utilization: 0.34,
-            resetsAt: 1_765_400_000,
-          },
-        },
-      },
-      {
-        kind: 'sdk',
-        payload: {
-          type: 'rate_limit_event',
-          rate_limit_info: {
-            rateLimitType: 'seven_day',
-            status: 'allowed',
-            utilization: 0.61,
-            resetsAt: 1_765_900_000,
-          },
-        },
-      },
     ],
     repos: REPOS,
+    plan: [
+      { type: 'five_hour', status: 'allowed', utilization: 0.34, resetsAt: 1_765_400_000_000 },
+      { type: 'seven_day', status: 'allowed', utilization: 0.61, resetsAt: 1_765_900_000_000 },
+    ],
   },
   {
     name: 'long-composer',

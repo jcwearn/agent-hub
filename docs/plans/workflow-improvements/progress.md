@@ -105,3 +105,22 @@ Phase 5 (`feat/pod-screenshots`):
   `screenshots/pr-N` branch in the PR body.
 Still to check in a deployed pod: that `MAX_MCP_OUTPUT_TOKENS=15000` doesn't
 truncate a multi-MB PNG (it appears to count an image as a flat ~1600 tokens).
+
+### Fix: usage meter in the cluster (2026-12-11, `fix/usage-meter`)
+The meter showed `ctx — · plan —` in the cluster. Two causes, both found in
+the stored events:
+- No `rate_limit_event` was ever stored. Session pods reach the API with
+  `ANTHROPIC_AUTH_TOKEN` through the credproxy, so the CLI doesn't act as a
+  subscriber and never emits one. The credproxy now reads the
+  `anthropic-ratelimit-unified-{5h,7d}-{utilization,reset,status}` headers on
+  every response (names taken from the bundled CLI) and serves the last
+  snapshot at `GET /api/usage/plan`. `UsageMeter` fetches it on mount, every
+  minute, on focus and when opened; it wins over any `rate_limit_event`.
+- Cost, window and cache totals came only from `result`, which arrives only
+  when a turn ends. Cache totals are now summed from main-thread assistant
+  messages, deduped by `message.id` (the SDK repeats one API message's usage
+  on each content block, back to back). Cost and window still need a result;
+  until then the popover says so. Result `usage` is per-turn, as Phase 2
+  hoped, but is no longer used.
+Seen while checking, not fixed: threads 27–29 have turns stuck `running`
+since 2026-12-08/09 with no result.

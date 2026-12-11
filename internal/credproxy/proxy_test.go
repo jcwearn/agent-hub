@@ -352,3 +352,54 @@ func TestTokenAge(t *testing.T) {
 		t.Errorf("token age metric: %d, %v", n, err)
 	}
 }
+
+func TestPlanUsageFromEveryResponse(t *testing.T) {
+	r := newRig(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/v1/messages" {
+			w.Header().Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.34")
+			w.Header().Set("Anthropic-Ratelimit-Unified-5h-Reset", "1765400000")
+			w.Header().Set("Anthropic-Ratelimit-Unified-5h-Status", "allowed")
+			w.Header().Set("Anthropic-Ratelimit-Unified-7d-Utilization", "0.61")
+			w.Header().Set("Anthropic-Ratelimit-Unified-7d-Status", "allowed_warning")
+		}
+		_, _ = io.WriteString(w, `{}`)
+	})
+	if got := r.proxy.PlanUsage(); len(got.Windows) != 0 {
+		t.Fatalf("plan usage before any response = %+v", got)
+	}
+	if resp := r.do(t, http.MethodPost, "/anthropic/v1/messages", sessionToken, nil); resp.code != http.StatusOK {
+		t.Fatalf("response = %d", resp.code)
+	}
+	check := func() {
+		t.Helper()
+		got := r.proxy.PlanUsage()
+		if len(got.Windows) != 2 || got.Seen.IsZero() {
+			t.Fatalf("plan usage = %+v", got)
+		}
+		five, seven := got.Windows[0], got.Windows[1]
+		if five.Type != "five_hour" || *five.Utilization != 0.34 || five.ResetsAt != 1765400000000 || five.Status != "allowed" {
+			t.Errorf("5h window = %+v", five)
+		}
+		if seven.Type != "seven_day" || *seven.Utilization != 0.61 || seven.ResetsAt != 0 || seven.Status != "allowed_warning" {
+			t.Errorf("7d window = %+v", seven)
+		}
+	}
+	check()
+	// A response without the headers keeps the last snapshot.
+	if resp := r.do(t, http.MethodPost, "/anthropic/v1/messages/count_tokens", sessionToken, nil); resp.code != http.StatusOK {
+		t.Fatalf("response = %d", resp.code)
+	}
+	check()
+}
+
+func TestPlanUsageIgnoresGarbledHeaders(t *testing.T) {
+	p := &Proxy{}
+	p.notePlan(http.Header{
+		"Anthropic-Ratelimit-Unified-5h-Utilization": {"lots"},
+		"Anthropic-Ratelimit-Unified-7d-Utilization": {"-1"},
+		"Anthropic-Ratelimit-Unified-5h-Reset":       {"1765400000"},
+	}, time.Now())
+	if got := p.PlanUsage(); len(got.Windows) != 0 || !got.Seen.IsZero() {
+		t.Errorf("plan usage = %+v, want none", got)
+	}
+}

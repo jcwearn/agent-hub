@@ -643,11 +643,18 @@ describe('thread_title', () => {
 })
 
 describe('usage', () => {
-  const assistant = (input: number, read: number, write: number, parent?: string): Action =>
+  const assistant = (
+    input: number,
+    read: number,
+    write: number,
+    parent?: string,
+    id?: string,
+  ): Action =>
     ev('sdk', {
       type: 'assistant',
       parent_tool_use_id: parent ?? null,
       message: {
+        id,
         content: [],
         usage: {
           input_tokens: input,
@@ -670,10 +677,20 @@ describe('usage', () => {
     expect(t.usage.context).toBe(1210)
   })
 
-  it('takes the window from modelUsage and sums cache totals', () => {
+  it('takes the window from modelUsage', () => {
     const t = fold(result(0.5, 100, 10), result(0.8, 50, 5))
     expect(t.usage.window).toBe(1_000_000)
-    expect(t.usage.cacheRead).toBe(150)
+  })
+
+  it('sums cache totals from messages as they arrive, not from results', () => {
+    const t = fold(
+      assistant(1, 100, 10, undefined, 'msg_1'),
+      assistant(1, 100, 10, undefined, 'msg_1'),
+      assistant(1, 90_000, 9_000, 'toolu_1', 'msg_sub'),
+      assistant(1, 120, 5, undefined, 'msg_2'),
+      result(0.5, 220, 15),
+    )
+    expect(t.usage.cacheRead).toBe(220)
     expect(t.usage.cacheWrite).toBe(15)
   })
 
@@ -691,7 +708,7 @@ describe('usage', () => {
     expect(t.usage.context).toBeUndefined()
     expect(t.usage.window).toBe(1_000_000)
     expect(t.usage.cost).toBeCloseTo(0.8)
-    expect(t.usage.cacheRead).toBe(100)
+    expect(t.usage.cacheRead).toBe(90_000)
     expect(t.items.at(-1)).toMatchObject({ kind: 'session', state: 'new' })
     expect(t.session).not.toBe('stopped')
   })

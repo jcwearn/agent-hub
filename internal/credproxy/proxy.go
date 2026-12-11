@@ -59,6 +59,8 @@ type Proxy struct {
 	// limitedUntil is when the account's usage limit resets, from the last
 	// 429's headers; zero when they did not say.
 	limitedUntil time.Time
+	// plan is the account's plan usage, from the last response that carried it.
+	plan PlanUsage
 }
 
 // New reads the token, and fails if it cannot.
@@ -192,7 +194,66 @@ func (p *Proxy) logResponse(resp *http.Response) error {
 	if resp.StatusCode == http.StatusTooManyRequests {
 		p.noteLimit(resp.Header, time.Now())
 	}
+	p.notePlan(resp.Header, time.Now())
 	return nil
+}
+
+// PlanWindow is one of the subscription's usage windows, shaped as the web
+// client's rate limits are.
+type PlanWindow struct {
+	// Type is five_hour or seven_day.
+	Type   string `json:"type"`
+	Status string `json:"status,omitempty"`
+	// Utilization is as the API sends it: 0 to 1.
+	Utilization *float64 `json:"utilization,omitempty"`
+	// ResetsAt is milliseconds since the epoch, zero when unknown.
+	ResetsAt int64 `json:"resetsAt,omitempty"`
+}
+
+// PlanUsage is the subscription's usage per window, as of Seen. The session
+// CLI does not report it: it talks to this proxy with a bearer token, not as
+// a subscriber, so only the proxy sees the headers.
+type PlanUsage struct {
+	Windows []PlanWindow `json:"windows"`
+	Seen    time.Time    `json:"seen,omitzero"`
+}
+
+// planWindows maps the header names' window to the type the web client uses.
+var planWindows = []struct{ header, typ string }{
+	{"5h", "five_hour"},
+	{"7d", "seven_day"},
+}
+
+// notePlan keeps the usage windows a response's unified rate-limit headers
+// give. A response with none (an error, say) leaves the last snapshot.
+func (p *Proxy) notePlan(h http.Header, now time.Time) {
+	var windows []PlanWindow
+	for _, w := range planWindows {
+		prefix := "Anthropic-Ratelimit-Unified-" + w.header + "-"
+		pw := PlanWindow{Type: w.typ, Status: h.Get(prefix + "Status")}
+		if v, err := strconv.ParseFloat(h.Get(prefix+"Utilization"), 64); err == nil && v >= 0 {
+			pw.Utilization = &v
+		}
+		if v, err := strconv.ParseInt(h.Get(prefix+"Reset"), 10, 64); err == nil && v > 0 {
+			pw.ResetsAt = v * 1000
+		}
+		if pw.Utilization != nil {
+			windows = append(windows, pw)
+		}
+	}
+	if len(windows) == 0 {
+		return
+	}
+	p.mu.Lock()
+	p.plan = PlanUsage{Windows: windows, Seen: now}
+	p.mu.Unlock()
+}
+
+// PlanUsage is the last plan usage seen; no windows when none has been.
+func (p *Proxy) PlanUsage() PlanUsage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return PlanUsage{Windows: append([]PlanWindow{}, p.plan.Windows...), Seen: p.plan.Seen}
 }
 
 // unifiedReset is the header a subscription's 429 gives its reset time in,

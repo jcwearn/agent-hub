@@ -180,14 +180,17 @@ export interface Transcript {
 export interface Usage {
   /** Tokens in the last main-thread request: input + cache read + cache write. */
   context?: number
-  /** The model's context window, from the last result's modelUsage. */
+  /** The model's context window, from the last result's modelUsage (none before a turn ends). */
   window?: number
   /** Session cost in USD, summed across SDK queries. */
   cost?: number
   /** The current query's cumulative total_cost_usd, to tell a new query by a drop. */
   queryCost?: number
+  /** Summed over main-thread API messages as they arrive, each counted once. */
   cacheRead: number
   cacheWrite: number
+  /** The last API message counted: the SDK repeats its usage on each content block. */
+  lastMessageId?: string
 }
 
 export const emptyTranscript: Transcript = {
@@ -559,12 +562,16 @@ function sdk(t: Transcript, seq: number, m: Obj) {
       t.streaming = ''
       const u = obj(obj(m.message).usage)
       if (num(u.input_tokens) !== undefined) {
+        const read = num(u.cache_read_input_tokens) ?? 0
+        const write = num(u.cache_creation_input_tokens) ?? 0
+        const id = str(obj(m.message).id)
+        const counted = id !== undefined && id === t.usage.lastMessageId
         t.usage = {
           ...t.usage,
-          context:
-            num(u.input_tokens)! +
-            (num(u.cache_read_input_tokens) ?? 0) +
-            (num(u.cache_creation_input_tokens) ?? 0),
+          context: num(u.input_tokens)! + read + write,
+          cacheRead: t.usage.cacheRead + (counted ? 0 : read),
+          cacheWrite: t.usage.cacheWrite + (counted ? 0 : write),
+          lastMessageId: id,
         }
       }
       const content = obj(m.message).content
@@ -628,14 +635,11 @@ function sdk(t: Transcript, seq: number, m: Obj) {
       }
       break
     case 'result': {
-      const u = obj(m.usage)
       const windows = Object.values(obj(m.modelUsage))
         .map((mu) => num(obj(mu).contextWindow))
         .filter((w): w is number => w !== undefined)
       const next = { ...t.usage }
       if (windows.length > 0) next.window = Math.max(...windows)
-      next.cacheRead += num(u.cache_read_input_tokens) ?? 0
-      next.cacheWrite += num(u.cache_creation_input_tokens) ?? 0
       const qc = num(m.total_cost_usd)
       if (qc !== undefined) {
         const prev = next.queryCost ?? 0

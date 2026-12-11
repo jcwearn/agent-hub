@@ -10,6 +10,7 @@ import {
   controllerSecrets,
   requestSecret,
   requestUserAction,
+  awaitMerge,
   type SecretRequest,
 } from './mcp.ts'
 import type { Outgoing } from './relay.ts'
@@ -38,6 +39,31 @@ test('request_user_action raises a card and returns at once', async () => {
   assert.ok(text.includes(card.id) && text.includes('do not wait'))
 })
 
+test('await_merge raises a merge card naming the repo and branch', async () => {
+  const sent: Outgoing[] = []
+  const t = awaitMerge((f) => sent.push(f))
+  assert.equal(t.name, 'await_merge')
+  const result = await t.handler(
+    { repo: 'octo/app', branch: 'agent/fix', pr_url: 'https://github.com/octo/app/pull/3' },
+    {},
+  )
+  assert.equal(sent.length, 1)
+  const card = sent[0] as { type: string; id: string; kind: string; repo: string; branch: string }
+  assert.equal(card.type, 'user_action')
+  assert.equal(card.kind, 'merge')
+  assert.equal(card.repo, 'octo/app')
+  assert.equal(card.branch, 'agent/fix')
+  const text = (result.content[0] as { text: string }).text
+  assert.ok(text.includes(card.id) && text.includes('Merge card'))
+})
+
+test('await_merge needs a repo and a branch', () => {
+  const schema = z.object(awaitMerge(() => {}).inputSchema)
+  assert.ok(schema.safeParse({ repo: 'o/r', branch: 'b' }).success)
+  assert.ok(!schema.safeParse({ repo: 'o/r', branch: '' }).success)
+  assert.ok(!schema.safeParse({ branch: 'b' }).success)
+})
+
 test('the schema bounds a card', () => {
   const schema = z.object(requestUserAction(() => {}).inputSchema)
   const ok = { title: 't', why: 'w', commands: [], expected_outcome: 'e' }
@@ -60,6 +86,7 @@ test('the server is named as the allowed tool names expect', () => {
     'mcp__agent-hub__request_user_action',
     'mcp__agent-hub__checkout_repo',
     'mcp__agent-hub__request_secret',
+    'mcp__agent-hub__await_merge',
   ])
 })
 

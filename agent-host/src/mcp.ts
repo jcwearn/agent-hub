@@ -11,6 +11,7 @@ export const agentHubTools = [
   `mcp__${serverName}__request_user_action`,
   `mcp__${serverName}__checkout_repo`,
   `mcp__${serverName}__request_secret`,
+  `mcp__${serverName}__await_merge`,
 ]
 
 /** What checkout_repo needs: the controller's check that agents may work in
@@ -134,6 +135,8 @@ export function requestUserAction(send: (frame: Outgoing) => void) {
         branch: args.branch ?? '',
         commands: args.commands,
         expected: args.expected_outcome,
+        kind: 'action',
+        repo: '',
       })
       return {
         content: [
@@ -142,6 +145,48 @@ export function requestUserAction(send: (frame: Outgoing) => void) {
             text:
               `Handoff card ${id} is in front of the user. Their answer will arrive as a message ` +
               'starting "Handoff card"; do not wait for it here.',
+          },
+        ],
+      }
+    },
+  )
+}
+
+/** await_merge raises a merge card with a Merged button, and returns at once:
+ * agent-hub checks GitHub before it sends the agent "merged". */
+export function awaitMerge(send: (frame: Outgoing) => void) {
+  return tool(
+    'await_merge',
+    'After you open a pull request and need it merged before going on, call this instead of asking ' +
+      'the user to type "merged". It shows them a card with a Merged button and returns at once. ' +
+      'Do not wait or poll: end your turn. When they click it, agent-hub checks on GitHub that the pull ' +
+      'request from the branch merged into the default branch, and you get a message starting ' +
+      '"Merge card". If they decline, that message says not yet, with their reason.',
+    {
+      repo: z.string().min(3).max(200).describe('The repo, owner/name'),
+      branch: z.string().min(1).max(255).describe("The pull request's head branch"),
+      pr_url: z.string().max(500).optional().describe("The pull request's URL, shown on the card"),
+    },
+    async (args) => {
+      const id = randomUUID()
+      send({
+        type: 'user_action',
+        id,
+        title: `Merge the pull request from ${args.branch}`,
+        why: args.pr_url || `${args.repo}, branch ${args.branch}`,
+        branch: args.branch,
+        commands: [],
+        expected: 'The pull request is merged on GitHub.',
+        kind: 'merge',
+        repo: args.repo,
+      })
+      return {
+        content: [
+          {
+            type: 'text',
+            text:
+              `Merge card ${id} is in front of the user. Their answer will arrive as a message ` +
+              'starting "Merge card"; end your turn, do not wait for it here.',
           },
         ],
       }
@@ -288,6 +333,11 @@ export function agentHubServer(
 ) {
   return createSdkMcpServer({
     name: serverName,
-    tools: [requestUserAction(send), checkoutRepo(repos), requestSecret(raiseSecret)],
+    tools: [
+      requestUserAction(send),
+      checkoutRepo(repos),
+      requestSecret(raiseSecret),
+      awaitMerge(send),
+    ],
   })
 }

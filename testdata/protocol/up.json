@@ -66,7 +66,21 @@
     "why": "The session has no access to the cluster.",
     "branch": "agent/crd",
     "commands": ["kubectl apply -f crd.yaml"],
-    "expected": "customresourcedefinition created"
+    "expected": "customresourcedefinition created",
+    "kind": "action",
+    "repo": ""
+  },
+  {
+    "type": "user_action",
+    "seq": 6,
+    "id": "0b6e7d2c-91a4-4f3e-b5d8-2c7a9e1f4b30",
+    "title": "Merge the pull request from agent/crd",
+    "why": "Agents never merge pull requests.",
+    "branch": "agent/crd",
+    "commands": [],
+    "expected": "The pull request is merged on GitHub.",
+    "kind": "merge",
+    "repo": "octo/app"
   },
   {
     "type": "workspace",

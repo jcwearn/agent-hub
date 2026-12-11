@@ -339,6 +339,27 @@ export const states: PreviewState[] = [
     ],
   },
   {
+    name: 'merge',
+    description: 'A merge card waiting for you to merge a pull request',
+    title: 'HTTP client retries',
+    events: [
+      ...conversation.slice(0, 7),
+      {
+        kind: 'user_action',
+        payload: {
+          id: 'm1',
+          title: 'Merge the pull request from agent/t1-retry',
+          why: 'https://github.com/octo/app/pull/12',
+          branch: 'agent/t1-retry',
+          commands: [],
+          expected: 'The pull request is merged on GitHub.',
+          kind: 'merge',
+          repo: 'octo/app',
+        },
+      },
+    ],
+  },
+  {
     name: 'secret-approval',
     description: 'A secret card asking you to approve keys before the values are created',
     title: 'Demo app secrets',

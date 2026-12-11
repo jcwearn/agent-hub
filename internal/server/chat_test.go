@@ -704,6 +704,97 @@ func TestChatOffWithoutSessions(t *testing.T) {
 // TestHandoff: the agent raises a handoff card; the user's answer is
 // recorded, audited, and reaches the agent as a message with what they pasted
 // fenced as data.
+func TestMergeCard(t *testing.T) {
+	r := newChatRig(t)
+	ctx := t.Context()
+	prs := &fakePRs{}
+	r.chat.PRs = prs
+	if _, err := r.sessions.Ensure(ctx, r.thread.ID, "me"); err != nil {
+		t.Fatal(err)
+	}
+	h := r.connect(t, 0)
+	live := r.subscribe(t, "")
+	raise := func(id, repo, branch string) {
+		t.Helper()
+		h.up(t, map[string]any{"type": "user_action", "id": id, "title": "Merge it", "why": "w", "branch": branch,
+			"commands": []string{}, "expected": "merged", "kind": "merge", "repo": repo})
+		var raised struct{ Kind, Repo string }
+		_ = json.Unmarshal(live.expect(t, relay.EventUserAction)[0].stored().Payload, &raised)
+		if raised.Kind != "merge" || raised.Repo != repo {
+			t.Fatalf("user_action event = %+v", raised)
+		}
+	}
+
+	// A branch this thread's agent never pushed is refused, even merged.
+	prs.merged = &github.Merged{Number: 3, MergeCommit: "abc123"}
+	raise("m-1", "octo/app", "agent/fix")
+	if code, body := r.call(t, http.MethodPost, "/handoffs/m-1", `{"response":"done"}`); code != http.StatusConflict ||
+		!strings.Contains(body, "did not push") {
+		t.Errorf("unpushed branch = %d %s", code, body)
+	}
+	// So is a branch another thread pushed.
+	other, err := r.st.CreateThread(ctx, "other", "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.RecordAgentRef(ctx, "octo/app", "refs/heads/agent/theirs", other.ID); err != nil {
+		t.Fatal(err)
+	}
+	raise("m-2", "octo/app", "agent/theirs")
+	if code, _ := r.call(t, http.MethodPost, "/handoffs/m-2", `{"response":"done"}`); code != http.StatusConflict {
+		t.Errorf("another thread's branch = %d", code)
+	}
+	// And a repo agents may not work in.
+	raise("m-3", "evil/app", "agent/fix")
+	if code, body := r.call(t, http.MethodPost, "/handoffs/m-3", `{"response":"done"}`); code != http.StatusConflict ||
+		!strings.Contains(body, "not a repo") {
+		t.Errorf("unknown repo = %d %s", code, body)
+	}
+
+	if err := r.st.RecordAgentRef(ctx, "octo/app", "refs/heads/agent/fix", r.thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Not merged yet: nothing is sent, and the card stays open.
+	prs.merged = nil
+	if code, body := r.call(t, http.MethodPost, "/handoffs/m-1", `{"response":"done"}`); code != http.StatusConflict ||
+		!strings.Contains(body, "merged into main yet") {
+		t.Errorf("unmerged = %d %s", code, body)
+	}
+	if prs.mergedAsk[0] != "octo/App" || prs.mergedAsk[1] != "agent/fix" || prs.mergedAsk[2] != "main" || prs.since.IsZero() {
+		t.Errorf("MergedPR asked %v since %v", prs.mergedAsk, prs.since)
+	}
+	prs.mergedErr = errors.New("GitHub is down")
+	if code, _ := r.call(t, http.MethodPost, "/handoffs/m-1", `{"response":"done"}`); code != http.StatusConflict {
+		t.Errorf("GitHub down = %d", code)
+	}
+	prs.mergedErr = nil
+	if code, _ := r.call(t, http.MethodPost, "/handoffs/m-1", `{"response":"output","text":"x"}`); code != http.StatusUnprocessableEntity {
+		t.Errorf("output on a merge card = %d", code)
+	}
+
+	prs.merged = &github.Merged{Number: 3, MergeCommit: "abc123"}
+	if code, body := r.call(t, http.MethodPost, "/handoffs/m-1", `{"response":"done"}`); code != http.StatusAccepted {
+		t.Fatalf("merged = %d %s", code, body)
+	}
+	live.expect(t, store.EventUserMessage, store.EventHandoffAnswered)
+	f := h.read(t)
+	if text, _ := f["text"].(string); !strings.HasPrefix(text, "Merge card (m-1)") || !strings.Contains(text, "#3") ||
+		!strings.Contains(text, "abc123") {
+		t.Errorf("merged frame = %v", f)
+	}
+
+	// Not yet needs no check, and fences the reason.
+	if code, body := r.call(t, http.MethodPost, "/handoffs/m-2", `{"response":"declined","text":"CI is red"}`); code != http.StatusAccepted {
+		t.Fatalf("not yet = %d %s", code, body)
+	}
+	live.expect(t, store.EventUserMessage, store.EventHandoffAnswered)
+	f = h.read(t)
+	if text, _ := f["text"].(string); !strings.Contains(text, "not merged yet") || !strings.Contains(text, "<untrusted-") ||
+		!strings.Contains(text, "CI is red") {
+		t.Errorf("not yet frame = %v", f)
+	}
+}
+
 func TestHandoff(t *testing.T) {
 	r := newChatRig(t)
 	ctx := t.Context()
@@ -880,6 +971,19 @@ func TestRepos(t *testing.T) {
 type fakePRs struct {
 	mu    sync.Mutex
 	calls int
+	// merged answers MergedPR; mergedAsk records its last question.
+	merged    *github.Merged
+	mergedErr error
+	mergedAsk []string
+	since     time.Time
+}
+
+func (f *fakePRs) MergedPR(_ context.Context, repo, branch, base string, since time.Time) (*github.Merged, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mergedAsk = []string{repo, branch, base}
+	f.since = since
+	return f.merged, f.mergedErr
 }
 
 func (f *fakePRs) BranchPR(_ context.Context, repo, branch string) (*github.PR, error) {

@@ -47,6 +47,10 @@ export type Item =
   | {
       kind: 'handoff'
       id: string
+      /** merge: an await_merge card, waiting on the pull request from branch in
+       * repo. */
+      cardKind?: 'merge'
+      repo?: string
       title: string
       why: string
       branch?: string
@@ -369,6 +373,8 @@ function apply(t: Transcript, e: StoredEvent): Transcript {
         {
           kind: 'handoff',
           id: str(p.id) ?? '',
+          cardKind: p.kind === 'merge' ? 'merge' : undefined,
+          repo: str(p.repo) || undefined,
           title: str(p.title) ?? '',
           why: str(p.why) ?? '',
           branch: str(p.branch) || undefined,

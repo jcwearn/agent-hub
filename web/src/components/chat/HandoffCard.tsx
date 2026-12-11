@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, Copy, Hand } from 'lucide-react'
+import { Check, Copy, GitMerge, Hand } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { answerHandoff, type HandoffBody } from '@/lib/api'
 import type { HandoffResponse, Item } from '@/lib/transcript'
@@ -17,6 +17,112 @@ const answered: Record<HandoffResponse, string> = {
  * the answer is sent to it as a message, and comes back on the event stream,
  * which is what closes the card. */
 export function HandoffCard({ threadId, item }: { threadId: number; item: Handoff }) {
+  if (item.cardKind === 'merge') return <MergeCard threadId={threadId} item={item} />
+  return <ActionCard threadId={threadId} item={item} />
+}
+
+/** A link to the pull request when the agent gave a GitHub URL: anything
+ * else is shown as text, not followed. */
+function prLink(why: string): string | null {
+  return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(why) ? why : null
+}
+
+/** An await_merge card: Merged sends nothing until agent-hub sees the pull
+ * request merged on GitHub; a refusal shows here and the card stays open. */
+function MergeCard({ threadId, item }: { threadId: number; item: Handoff }) {
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [writing, setWriting] = useState(false)
+  const [text, setText] = useState('')
+  const open = !item.answer
+  const link = prLink(item.why)
+  const decided = item.answer?.response === 'declined' ? 'Not yet' : 'Merged'
+
+  const answer = async (body: HandoffBody) => {
+    setSending(true)
+    setError(null)
+    try {
+      await answerHandoff(threadId, item.id, body)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+    setSending(false)
+  }
+
+  return (
+    <CardFrame
+      label={`Merge: ${item.title}`}
+      open={open}
+      done={
+        item.answer && (
+          <>
+            <GitMerge className="size-4 shrink-0" aria-hidden />
+            <span className="truncate">
+              {decided}: {item.branch}
+            </span>
+          </>
+        )
+      }
+    >
+      <div className="flex items-center gap-2 font-medium">
+        <GitMerge className="size-4 shrink-0" aria-hidden />
+        {item.title}
+      </div>
+      <p className="mt-1 break-words text-muted-foreground">
+        {link ? (
+          <a href={link} target="_blank" rel="noreferrer" className="underline">
+            {link}
+          </a>
+        ) : (
+          item.why
+        )}
+      </p>
+      {open && !writing && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button size="sm" disabled={sending} onClick={() => void answer({ response: 'done' })}>
+            Merged
+          </Button>
+          <Button size="sm" variant="outline" disabled={sending} onClick={() => setWriting(true)}>
+            Not yet
+          </Button>
+        </div>
+      )}
+      {open && writing && (
+        <div className="mt-3">
+          <textarea
+            aria-label="Reason"
+            className="block min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-base md:text-sm"
+            placeholder="What should change first? (optional)"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+          <div className="mt-2 flex gap-2">
+            <Button
+              size="sm"
+              disabled={sending}
+              onClick={() => void answer({ response: 'declined', text: text.trim() || undefined })}
+            >
+              Send
+            </Button>
+            <Button size="sm" variant="ghost" disabled={sending} onClick={() => setWriting(false)}>
+              Back
+            </Button>
+          </div>
+        </div>
+      )}
+      {item.answer && (
+        <Decided>
+          {decided}
+          {item.answer.by && ` by ${item.answer.by}`}
+          {item.answer.response === 'declined' && item.answer.text && `: ${item.answer.text}`}
+        </Decided>
+      )}
+      <Footer error={error} />
+    </CardFrame>
+  )
+}
+
+function ActionCard({ threadId, item }: { threadId: number; item: Handoff }) {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [writing, setWriting] = useState<'output' | 'declined' | null>(null)

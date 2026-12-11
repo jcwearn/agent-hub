@@ -234,6 +234,34 @@ describe('transcript', () => {
     expect(t.items[1]).toMatchObject({ approvals: undefined })
   })
 
+  it('marks merge cards with their repo', () => {
+    seq = 0
+    const t = fold(
+      ev('user_action', {
+        id: 'm1',
+        title: 'Merge',
+        why: 'w',
+        branch: 'agent/fix',
+        commands: [],
+        expected: 'merged',
+        kind: 'merge',
+        repo: 'octo/app',
+      }),
+      ev('user_action', {
+        id: 'h1',
+        title: 'x',
+        why: '',
+        commands: [],
+        expected: '',
+        kind: 'action',
+        repo: '',
+      }),
+    )
+    const [merge, action] = t.items.filter((x) => x.kind === 'handoff')
+    expect(merge).toMatchObject({ cardKind: 'merge', repo: 'octo/app', branch: 'agent/fix' })
+    expect(action).toMatchObject({ cardKind: undefined, repo: undefined })
+  })
+
   it('keeps handoff cards open across turns until they are answered', () => {
     seq = 0
     const t = fold(

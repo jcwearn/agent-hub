@@ -368,13 +368,17 @@ type permissionRequest struct {
 func (c *conn) userAction(ctx context.Context, f up) error {
 	h := store.Handoff{
 		ThreadID: c.sess.ThreadID, RequestID: f.ID, Title: f.Title, Why: f.Why, Branch: f.Branch,
-		Commands: f.Commands, Expected: f.Expected,
+		Commands: f.Commands, Expected: f.Expected, Kind: store.HandoffAction, Repo: f.Repo,
+	}
+	if f.Kind == store.HandoffMerge {
+		h.Kind = store.HandoffMerge
 	}
 	if err := c.r.store.RaiseHandoff(ctx, h); err != nil {
 		return err
 	}
 	return c.event(ctx, f.Seq, EventUserAction, map[string]any{
 		"id": f.ID, "title": f.Title, "why": f.Why, "branch": f.Branch, "commands": f.Commands, "expected": f.Expected,
+		"kind": h.Kind, "repo": f.Repo,
 	})
 }
 

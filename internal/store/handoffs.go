@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -22,6 +23,12 @@ const (
 	HandoffDeclined = "declined"
 )
 
+// Handoff kinds: a step for the user, or a pull request to merge.
+const (
+	HandoffAction = "action"
+	HandoffMerge  = "merge"
+)
+
 // ValidHandoffResponse reports whether r is a handoff answer.
 func ValidHandoffResponse(r string) bool {
 	return r == HandoffDone || r == HandoffOutput || r == HandoffDeclined
@@ -29,29 +36,33 @@ func ValidHandoffResponse(r string) bool {
 
 // Handoff is a step the agent asked the user to take.
 type Handoff struct {
-	ID           int64    `json:"id"`
-	ThreadID     int64    `json:"threadId"`
-	RequestID    string   `json:"requestId"`
-	Title        string   `json:"title"`
-	Why          string   `json:"why"`
-	Branch       string   `json:"branch,omitempty"`
-	Commands     []string `json:"commands"`
-	Expected     string   `json:"expected"`
-	Status       string   `json:"status"`
-	Response     string   `json:"response,omitempty"`
-	ResponseText string   `json:"responseText,omitempty"`
-	MessageID    *int64   `json:"messageId,omitempty"`
-	DecidedBy    string   `json:"decidedBy,omitempty"`
+	ID        int64  `json:"id"`
+	ThreadID  int64  `json:"threadId"`
+	RequestID string `json:"requestId"`
+	Kind      string `json:"kind"`
+	// Repo is a merge card's repo, owner/name.
+	Repo         string    `json:"repo,omitempty"`
+	Title        string    `json:"title"`
+	Why          string    `json:"why"`
+	Branch       string    `json:"branch,omitempty"`
+	Commands     []string  `json:"commands"`
+	Expected     string    `json:"expected"`
+	Status       string    `json:"status"`
+	Response     string    `json:"response,omitempty"`
+	ResponseText string    `json:"responseText,omitempty"`
+	MessageID    *int64    `json:"messageId,omitempty"`
+	DecidedBy    string    `json:"decidedBy,omitempty"`
+	CreatedAt    time.Time `json:"createdAt"`
 }
 
-const handoffColumns = `id, thread_id, request_id, title, why, branch, commands, expected, status,
-	coalesce(response, ''), response_text, message_id, coalesce(decided_by, '')`
+const handoffColumns = `id, thread_id, request_id, kind, repo, title, why, branch, commands, expected, status,
+	coalesce(response, ''), response_text, message_id, coalesce(decided_by, ''), created_at`
 
 func scanHandoff(row pgx.Row) (Handoff, error) {
 	var h Handoff
 	var commands []byte
-	err := row.Scan(&h.ID, &h.ThreadID, &h.RequestID, &h.Title, &h.Why, &h.Branch, &commands, &h.Expected, &h.Status,
-		&h.Response, &h.ResponseText, &h.MessageID, &h.DecidedBy)
+	err := row.Scan(&h.ID, &h.ThreadID, &h.RequestID, &h.Kind, &h.Repo, &h.Title, &h.Why, &h.Branch, &commands, &h.Expected, &h.Status,
+		&h.Response, &h.ResponseText, &h.MessageID, &h.DecidedBy, &h.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return h, ErrNotFound
 	}
@@ -67,18 +78,27 @@ func (s *Store) RaiseHandoff(ctx context.Context, h Handoff) error {
 	if h.Commands == nil {
 		h.Commands = []string{}
 	}
+	if h.Kind == "" {
+		h.Kind = HandoffAction
+	}
 	commands, err := json.Marshal(h.Commands)
 	if err != nil {
 		return err
 	}
 	_, err = s.pool.Exec(ctx, `
-		INSERT INTO handoffs (thread_id, request_id, title, why, branch, commands, expected)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (request_id) DO NOTHING`,
-		h.ThreadID, h.RequestID, h.Title, h.Why, h.Branch, commands, h.Expected)
+		INSERT INTO handoffs (thread_id, request_id, kind, repo, title, why, branch, commands, expected)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (request_id) DO NOTHING`,
+		h.ThreadID, h.RequestID, h.Kind, h.Repo, h.Title, h.Why, h.Branch, commands, h.Expected)
 	if pgCode(err) == pgForeignKeyViolation {
 		return ErrNotFound
 	}
 	return err
+}
+
+// Handoff returns a thread's handoff card.
+func (s *Store) Handoff(ctx context.Context, threadID int64, requestID string) (Handoff, error) {
+	return scanHandoff(s.pool.QueryRow(ctx,
+		`SELECT `+handoffColumns+` FROM handoffs WHERE thread_id = $1 AND request_id = $2`, threadID, requestID))
 }
 
 // AnswerHandoff records the user's answer to a pending handoff card and, in

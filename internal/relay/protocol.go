@@ -44,6 +44,11 @@ type up struct {
 	Branch   string   `json:"branch"`
 	Commands []string `json:"commands"`
 	Expected string   `json:"expected"`
+	// Kind is "merge" for an await_merge card, which also names the repo
+	// whose pull request from Branch it waits on; "action" (or "", from
+	// hosts before merge cards) is a handoff card.
+	Kind string `json:"kind"`
+	Repo string `json:"repo"`
 	// A workspace frame: the thread's repos as agent-host checked them out,
 	// and the skills it linked from them.
 	Repos  []workspaceRepo  `json:"repos"`
@@ -64,6 +69,15 @@ func (f up) validUserAction() bool {
 	if f.Seq <= 0 || f.ID == "" || len(f.ID) > 100 || f.Title == "" || len(f.Title) > 200 || f.Why == "" ||
 		len(f.Why) > maxCardText || f.Expected == "" || len(f.Expected) > maxCardText || len(f.Branch) > 255 ||
 		f.Commands == nil || len(f.Commands) > maxCardCommands {
+		return false
+	}
+	switch f.Kind {
+	case "", "action":
+	case "merge":
+		if f.Repo == "" || len(f.Repo) > 200 || f.Branch == "" {
+			return false
+		}
+	default:
 		return false
 	}
 	for _, c := range f.Commands {

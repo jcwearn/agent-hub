@@ -113,6 +113,11 @@ export interface UserActionFrame {
   branch: string
   commands: string[]
   expected: string
+  /** merge: an await_merge card, waiting on the pull request from branch in
+   * repo. */
+  kind: 'action' | 'merge'
+  /** A merge card's repo, owner/name; '' otherwise. */
+  repo: string
 }
 
 /** The thread's repos as checked out in the workspace, and the skills linked

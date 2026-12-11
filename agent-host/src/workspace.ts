@@ -163,7 +163,8 @@ export class Workspace {
         'directory. To work in another repo, use the checkout_repo tool.',
       '',
       'When you open or update a pull request, end your final message with its URL, so the ' +
-        'person reviewing it can open it from the thread.',
+        'person reviewing it can open it from the thread. If you need it merged before going on, ' +
+        'call the await_merge tool and end your turn, instead of asking the user to type "merged".',
       '',
       ...ready.map((r) => `- \`${r.dir}/\`: ${r.repo}`),
     ]

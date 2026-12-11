@@ -5,6 +5,7 @@ import "github.com/prometheus/client_golang/prometheus"
 // How a session ended, the outcome label on agent_hub_sessions_ended_total.
 const (
 	outcomeIdle        = "idle"
+	outcomeStalled     = "stalled"
 	outcomeEvicted     = "evicted"
 	outcomeManual      = "manual"
 	outcomeCrashed     = "crashed"
@@ -30,7 +31,7 @@ func newMetrics(reg prometheus.Registerer) *metrics {
 		}),
 		ended: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "agent_hub_sessions_ended_total",
-			Help: "Sessions ended, by outcome: idle, evicted, manual, crashed, failed_start.",
+			Help: "Sessions ended, by outcome: idle, stalled, evicted, manual, crashed, failed_start.",
 		}, []string{"outcome"}),
 		workspacesDeleted: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "agent_hub_workspaces_deleted_total",

@@ -370,6 +370,7 @@ func sessionsFromEnv(getenv func(string) string) (sessions.Config, bool, error) 
 		Idle:           duration("SESSION_IDLE", "15m"),
 		StartTimeout:   duration("SESSION_START_TIMEOUT", "5m"),
 		SilenceTimeout: duration("SESSION_SILENCE_TIMEOUT", "2m"),
+		StallTimeout:   duration("SESSION_STALL_TIMEOUT", "1h"),
 		Retention:      duration("PVC_RETENTION", "720h"),
 		PurgeAfter:     duration("THREAD_PURGE_AFTER", "168h"),
 		Interval:       duration("SESSION_RECONCILE_INTERVAL", "15s"),

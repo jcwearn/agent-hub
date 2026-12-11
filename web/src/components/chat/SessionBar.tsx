@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip } from '@/components/ui/tooltip'
 import type { Mode } from '@/lib/api'
+import { MODES } from '@/lib/modes'
 import type { RateLimit, SessionState, Task, Usage } from '@/lib/transcript'
 import { UsageMeter } from './UsageMeter'
 
@@ -21,14 +22,6 @@ const MODELS = [
   { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
   { value: 'claude-haiku-5-5', label: 'Haiku 5.5' },
   { value: 'claude-fable-5-2', label: 'Fable 5.2' },
-]
-
-/** Permission modes, as Claude Code names them. */
-const MODES: { value: Mode; label: string }[] = [
-  { value: 'default', label: 'Ask before edits' },
-  { value: 'acceptEdits', label: 'Accept edits' },
-  { value: 'auto', label: 'Auto mode' },
-  { value: 'plan', label: 'Plan mode' },
 ]
 
 const states: Record<SessionState, { label: string; dot: string }> = {

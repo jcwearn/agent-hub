@@ -17,6 +17,7 @@ import {
 import { useThreadEvents } from '@/lib/events'
 import { activity } from '@/lib/transcript'
 import { mentionedRepos } from '@/lib/mentions'
+import { nextMode } from '@/lib/modes'
 import { Composer, type Command } from './Composer'
 import { MessageList } from './MessageList'
 import { RepoChips } from './RepoChips'
@@ -188,6 +189,7 @@ export function ChatView({
         onUpload={onUpload}
         onSend={onSend}
         onInterrupt={() => interrupt(id)}
+        onCycleMode={() => onMode(nextMode(transcript.mode || thread.mode))}
         footer={
           <SessionSettings
             model={thread.model ?? ''}

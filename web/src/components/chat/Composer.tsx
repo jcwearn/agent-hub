@@ -36,6 +36,10 @@ const touch = () =>
 /** The box grows with its text up to this share of the window, then scrolls. */
 const MAX_HEIGHT_SHARE = 0.4
 
+/** Where Shift+Tab keeps moving focus back instead of cycling the mode. */
+const PAGE_SHORTCUT_EXCLUDED =
+  'input, select, textarea, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]'
+
 /**
  * The message box. While the agent works, a message is queued for it (the
  * SDK takes it at its next chance), or sent after interrupting the turn.
@@ -92,6 +96,33 @@ export function Composer({
   useEffect(() => {
     const urls = previews.current
     return () => urls.forEach((u) => URL.revokeObjectURL(u))
+  }, [])
+
+  // Shift+Tab anywhere on the page cycles the mode, as in Claude Code, but
+  // not where it has work of its own: a field (the message box handles it
+  // itself), or an open dialog, menu or list.
+  const cycleRef = useRef(onCycleMode)
+  useLayoutEffect(() => {
+    cycleRef.current = onCycleMode
+  })
+  useEffect(() => {
+    const onKey = async (e: globalThis.KeyboardEvent) => {
+      const cycle = cycleRef.current
+      if (e.key !== 'Tab' || !e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return
+      if (!cycle || e.defaultPrevented || e.isComposing) return
+      const el = e.target instanceof Element ? e.target : null
+      if (el?.closest(PAGE_SHORTCUT_EXCLUDED)) return
+      e.preventDefault()
+      setError(null)
+      try {
+        await cycle()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }
+    const listener = (e: globalThis.KeyboardEvent) => void onKey(e)
+    window.addEventListener('keydown', listener)
+    return () => window.removeEventListener('keydown', listener)
   }, [])
 
   const drop = (key: number) =>

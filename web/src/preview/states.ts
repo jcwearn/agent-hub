@@ -202,6 +202,10 @@ const sessionKey = {
   kind: 'random',
 }
 
+/** A 320x180 made-up UI mock, as attach_screenshot would send it. */
+const placeholderPng =
+  'iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAACBElEQVR42u3TsQ2AMAxFwYxhKaOwHbtGKdJTZ4B0BAkZTroJ7P9KRAWSKk4AAgYEDAgYBAwIGBAwIGAQMCBgQMAgYEDAgIABAYOAAQEDAgYEDAIGkgd8nBespCVgBIyAEbCABYyABYyAETACRsAIWMDGioAFjIARMAIWsIARsIARMAJGwAgYAQtYwAhYwAgYASNgAQsYAQsYBCxgBIyAEbCABYyABYyAETACRsAIWMACRsACRsAIGAELWMAI+H8BAwIGBAwCBgQMCBgQMAgYEDAgYEDAIGBAwICAQcCAgAEBAwIGAQMCBgQMAr6t9QHsEDAIWMAgYEDAIGABg4AFDAIGBAwCFjAIWMAgYBCwgEHAAgYBAwIGAQsYBCxgEDAgYBCwgEHAgIBBwAIGAQsYBAwIGAQsYBCwgEHAgIBBwAIGAQMCBgELGAQsYBAwIGAQsIBBwAIGAYOABQwCFjAIGBAwCFjAIGABg4ABAYOABQwC9gAQMAhYwCBgAYOAAQGDgAUMAhYwCBgQMAhYwCBgQMAgYAGDgAUMAgYEDAIWMAhYwCBgQMAgYAGDgAEBg4AFDAIWMAgYEDAIWMAgYAGDgEHAAgYBCxgEDAgYBCxgELCAQcCAgEHATwQMvEjAIGBAwICAQcCAgAEBAwIGAQMCBgQMAgYEDAgYEDAIGBAwIGBAwPARE3AWa7Q/gvemAAAAAElFTkSuQmCC'
+
 export const states: PreviewState[] = [
   {
     name: 'empty',
@@ -362,6 +366,44 @@ export const states: PreviewState[] = [
           },
         },
       },
+    ],
+  },
+  {
+    name: 'screenshot',
+    description: 'The agent attached a screenshot of its UI change with attach_screenshot',
+    title: 'HTTP client retries',
+    events: [
+      ...conversation.slice(0, 7),
+      tool('s1', 'mcp__agent-hub__attach_screenshot', {
+        path: 'app/web/screenshots/retry-banner-desktop.png',
+      }),
+      {
+        kind: 'sdk',
+        payload: {
+          type: 'user',
+          message: {
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 's1',
+                content: [
+                  {
+                    type: 'image',
+                    source: { type: 'base64', media_type: 'image/png', data: placeholderPng },
+                  },
+                  {
+                    type: 'text',
+                    text: 'app/web/screenshots/retry-banner-desktop.png is shown in chat.',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      say('The retry banner now shows the next attempt time.'),
+      ended(1),
+      idle(),
     ],
   },
   {

@@ -7,8 +7,8 @@
 | 1. Merged button | Complete | 2026-12-10 | #75. Merge kind on handoff cards (migration 0016), await_merge tool, GitHub check before answering |
 | 2. Context and usage meter | Complete | 2026-12-10 | #76. Header pill + popover, computed client-side from stored SDK events; no backend change |
 | 3. New session per plan | Complete | 2026-12-10 | `session/new` API + host frame, menu item, transcript divider, "Start in a fresh session" box on the plan card, ticked by default at ≥50% context. #77 |
-| 4. Token streamlining | In Review | 2026-12-10 | Workspace CLAUDE.md context guidance; SDK settings autoCompactWindow 200k, bashOutputMaxChars 12k; Read/MCP output caps 15k tokens. Numbers still to measure |
-| 5. Screenshots in the session pod | Not Started | — | Chromium goes in the default image (decided 2026-12-10) |
+| 4. Token streamlining | Complete | 2026-12-10 | #78. Workspace CLAUDE.md context guidance; SDK settings autoCompactWindow 200k, bashOutputMaxChars 12k; Read/MCP output caps 15k tokens. Numbers still to measure |
+| 5. Screenshots in the session pod | In Review | 2026-12-10 | Chromium headless shell in the session image; `attach_screenshot` tool; screenshots render in the transcript |
 
 ## Handoff Notes
 Plan written from an analysis of one long Phase 6 thread.
@@ -81,3 +81,27 @@ record peak `context` and summed cache read for each. Baseline from the
 analysed Phase 6 thread: context 23k to 366k, about 40M cache read over 12
 turns. If 200k compacts too often for multi-PR plans, raise
 `autoCompactWindow` in main.ts.
+
+Phase 5 (`feat/pod-screenshots`):
+- Image: an early layer after the apt layer runs
+  `playwright-core@1.65.2 install --with-deps --only-shell chromium` into
+  `/opt/ms-playwright` (`PLAYWRIGHT_BROWSERS_PATH`). `ARG PLAYWRIGHT_VERSION`
+  must match the root `package-lock.json`; `src/screenshot.test.ts` checks.
+- `scripts/ui-screenshots.mjs` uses that build when `PLAYWRIGHT_BROWSERS_PATH`
+  is set, with `--disable-dev-shm-usage` (the pod has no /dev/shm mount).
+  `CHROME_PATH` and the local `channel: 'chrome'` default are unchanged.
+- `attach_screenshot({ path })` returns the image as its own MCP result. The
+  relay already stores SDK messages, so no new frame or server path. The gate,
+  `readWorkspaceImage` in `screenshot.ts`: resolve under realpath(WORKSPACE),
+  refuse any `.home` or `.git` component, lstat every component (no symlinks),
+  open with O_NOFOLLOW, fstat a regular file ≤ `maxImageBlock`, sniff
+  PNG/JPEG/GIF/WebP magic bytes. Known limits: a hard link or a parent-dir
+  swap race can get past the path checks; the sniff and size cap still hold,
+  and the agent already has a shell that reads its own workspace.
+- Web: `transcript.ts` keeps image blocks only for attach_screenshot, only
+  the four types, base64 only, ≤ the same size; the tool renders as a
+  `<figure>` outside step groups. Preview state `screenshot`.
+- Workspace CLAUDE.md tells agents to attach screenshots and embed a
+  `screenshots/pr-N` branch in the PR body.
+Still to check in a deployed pod: that `MAX_MCP_OUTPUT_TOKENS=15000` doesn't
+truncate a multi-MB PNG (it appears to count an image as a flat ~1600 tokens).

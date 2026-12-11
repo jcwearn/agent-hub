@@ -3,6 +3,7 @@ import {
   activity,
   emptyTranscript,
   reduce,
+  screenshotTool,
   type Action,
   type StoredEvent,
   type Transcript,
@@ -193,6 +194,37 @@ describe('transcript', () => {
         result: { text: 'a\nb', isError: false },
       },
     ])
+  })
+
+  it("keeps attach_screenshot's images, and only safe ones", () => {
+    seq = 0
+    const img = (media_type: string, data = 'iVBORw0KGgo=') => ({
+      type: 'image',
+      source: { type: 'base64', media_type, data },
+    })
+    const call = (id: string, name: string, content: unknown[]) => [
+      ev('sdk', {
+        type: 'assistant',
+        message: { content: [{ type: 'tool_use', id, name, input: { path: 'a.png' } }] },
+      }),
+      ev('sdk', {
+        type: 'user',
+        message: { content: [{ type: 'tool_result', tool_use_id: id, content }] },
+      }),
+    ]
+    const t = fold(
+      ...call('t1', screenshotTool, [img('image/png'), { type: 'text', text: 'shown' }]),
+      ...call('t2', screenshotTool, [img('image/svg+xml'), img('image/png', 'x"><script>')]),
+      ...call('t3', 'Read', [img('image/png')]),
+    )
+    const results = t.items.map((item) => (item.kind === 'tool' ? item.result : undefined))
+    expect(results[0]).toEqual({
+      text: '[image]\nshown',
+      isError: false,
+      images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }],
+    })
+    expect(results[1]).toEqual({ text: '[image]\n[image]', isError: false })
+    expect(results[2]).toEqual({ text: '[image]', isError: false })
   })
 
   it('tracks permission requests, decisions, and expiry when the turn ends', () => {

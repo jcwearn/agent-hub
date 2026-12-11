@@ -172,6 +172,11 @@ export class Workspace {
         '`git diff --stat`, `git log --oneline -n 20`, and path filters. For a broad search across ' +
         'many files, use an Explore subagent so only its conclusion comes back.',
       '',
+      'For a UI change, take screenshots (`make screenshots` where the repo has it; Chromium is ' +
+        'installed) and show the few that matter with the attach_screenshot tool. Put them in the ' +
+        'pull request too: push them alone to a `screenshots/pr-<number>` branch and embed them in ' +
+        'its body as `https://github.com/<owner>/<repo>/raw/screenshots/pr-<number>/<file>`.',
+      '',
       ...ready.map((r) => `- \`${r.dir}/\`: ${r.repo}`),
     ]
     for (const r of ready) {

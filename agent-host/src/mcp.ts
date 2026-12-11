@@ -2,7 +2,9 @@
 import { randomUUID } from 'node:crypto'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
+import { maxImageBlock } from './attachments.ts'
 import type { Outgoing } from './relay.ts'
+import { readWorkspaceImage } from './screenshot.ts'
 import type { Checkout } from './workspace.ts'
 
 /** The MCP server's name, and the tool names the model sees. */
@@ -12,6 +14,7 @@ export const agentHubTools = [
   `mcp__${serverName}__checkout_repo`,
   `mcp__${serverName}__request_secret`,
   `mcp__${serverName}__await_merge`,
+  `mcp__${serverName}__attach_screenshot`,
 ]
 
 /** What checkout_repo needs: the controller's check that agents may work in
@@ -194,6 +197,33 @@ export function awaitMerge(send: (frame: Outgoing) => void) {
   )
 }
 
+/** attach_screenshot shows a workspace image in chat (and to the model) as
+ * the tool's own result; readWorkspaceImage is the gate on the path. */
+export function attachScreenshot(workspace: string) {
+  return tool(
+    'attach_screenshot',
+    'Show the user a screenshot in chat: a PNG, JPEG, GIF or WebP file inside the workspace, under ' +
+      `${maxImageBlock} bytes, such as one \`make screenshots\` wrote to web/screenshots/. Attach the few ` +
+      'that show a UI change. Symlinks and files under .home or .git are refused.',
+    {
+      path: z.string().min(1).max(1024).describe('The image, absolute or relative to /workspace'),
+    },
+    async (args) => {
+      const img = await readWorkspaceImage(workspace, args.path)
+      if ('error' in img) {
+        return { content: [{ type: 'text' as const, text: img.error }], isError: true }
+      }
+      return {
+        content: [
+          { type: 'image' as const, data: img.data, mimeType: img.mimeType },
+          { type: 'text' as const, text: `${args.path} is shown in chat.` },
+        ],
+      }
+    },
+    { annotations: { readOnlyHint: true } },
+  )
+}
+
 /** What request_secret sends the controller: names and descriptions of the
  * Bitwarden secrets to create, never a value. */
 export interface SecretRequest {
@@ -330,6 +360,7 @@ export function agentHubServer(
   send: (frame: Outgoing) => void,
   repos: Repos,
   raiseSecret: (req: SecretRequest) => Promise<SecretAnswer>,
+  workspace: string,
 ) {
   return createSdkMcpServer({
     name: serverName,
@@ -338,6 +369,7 @@ export function agentHubServer(
       checkoutRepo(repos),
       requestSecret(raiseSecret),
       awaitMerge(send),
+      attachScreenshot(workspace),
     ],
   })
 }

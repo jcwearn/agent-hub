@@ -79,6 +79,7 @@ test('the server is named as the allowed tool names expect', () => {
     () => {},
     repos,
     async () => ({ error: '' }),
+    '/workspace',
   )
   assert.equal(server.type, 'sdk')
   assert.equal(server.name, 'agent-hub')
@@ -87,6 +88,7 @@ test('the server is named as the allowed tool names expect', () => {
     'mcp__agent-hub__checkout_repo',
     'mcp__agent-hub__request_secret',
     'mcp__agent-hub__await_merge',
+    'mcp__agent-hub__attach_screenshot',
   ])
 })
 

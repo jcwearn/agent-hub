@@ -23,7 +23,8 @@ export function group(items: Item[]): Row[] {
     run = []
   }
   for (const it of items) {
-    if (it.kind === 'tool') run.push(it)
+    // A screenshot stays in view, not folded into a run of steps.
+    if (it.kind === 'tool' && !it.result?.images?.length) run.push(it)
     else {
       flush()
       out.push(it)

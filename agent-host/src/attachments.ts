@@ -9,7 +9,7 @@ import type { AttachmentRef } from './protocol.ts'
 export const attachmentsDir = '.attachments'
 
 /** The images the model reads. */
-const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+export const imageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
 /** A bigger image only goes to the workspace: the API caps an image at 5 MB
  * once base64-encoded. */

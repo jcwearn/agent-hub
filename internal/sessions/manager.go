@@ -60,6 +60,10 @@ type Config struct {
 	// SilenceTimeout is how long a connected session may go unheard before
 	// it is treated as crashed.
 	SilenceTimeout time.Duration
+	// StallTimeout is how long a running session may store nothing (no SDK
+	// message, no permission card) before it is stopped: it is waiting on a
+	// card nobody answered, or its host is stuck.
+	StallTimeout time.Duration
 	// Retention is how long a workspace outlives its thread's last activity.
 	Retention time.Duration
 	// PurgeAfter is how long a deleted thread can be restored before it is
@@ -107,7 +111,7 @@ func (c Config) Validate() error {
 		return errors.New("the git bot name and email are required")
 	case c.Cap < 1:
 		return errors.New("the session cap must be at least 1")
-	case c.Idle <= 0 || c.StartTimeout <= 0 || c.SilenceTimeout <= 0 || c.Retention <= 0 || c.Interval <= 0 || c.PurgeAfter <= 0:
+	case c.Idle <= 0 || c.StartTimeout <= 0 || c.SilenceTimeout <= 0 || c.StallTimeout <= 0 || c.Retention <= 0 || c.Interval <= 0 || c.PurgeAfter <= 0:
 		return errors.New("every duration must be positive")
 	}
 	return nil
@@ -122,6 +126,7 @@ type Store interface {
 	CreateSession(ctx context.Context, threadID int64, pod string, tokenHash []byte) (store.Session, error)
 	LiveSession(ctx context.Context, threadID int64) (store.Session, error)
 	LiveSessions(ctx context.Context) ([]store.Session, error)
+	StalledSessions(ctx context.Context, olderThan time.Duration) ([]store.StalledSession, error)
 	EndSession(ctx context.Context, id int64, state, reason string) (store.Session, error)
 	RunningTurn(ctx context.Context, threadID int64) (store.Turn, error)
 	EndTurn(ctx context.Context, id int64, status string, usage json.RawMessage, reason string) (store.Turn, store.Event, error)
@@ -362,7 +367,8 @@ func (m *Manager) Run(ctx context.Context) {
 
 // Reconcile compares the sessions table with the pods that exist. A live
 // session whose pod is gone, has exited, never connected or has gone silent
-// is crashed; an idle one past its time is stopped; a pod or Secret with no
+// is crashed; an idle one past its time is stopped, and so is a running one
+// that has stored nothing for StallTimeout; a pod or Secret with no
 // live session is deleted. Once an hour it also purges threads deleted
 // more than PurgeAfter ago and deletes stale workspaces.
 func (m *Manager) Reconcile(ctx context.Context) error {
@@ -379,6 +385,14 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	live, err := m.store.LiveSessions(ctx)
 	if err != nil {
 		return err
+	}
+	stalled := map[int64]store.StalledSession{}
+	if list, err := m.store.StalledSessions(ctx, m.cfg.StallTimeout); err != nil {
+		slog.Error("list stalled sessions", "err", err)
+	} else {
+		for _, s := range list {
+			stalled[s.ID] = s
+		}
 	}
 	byName := map[string]*corev1.Pod{}
 	for i := range pods.Items {
@@ -404,6 +418,12 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 		case s.State == store.SessionIdle && now.Sub(s.LastActive) > m.cfg.Idle:
 			m.end(ctx, s, store.SessionStopped, outcomeIdle, actorController,
 				fmt.Sprintf("idle for more than %s", m.cfg.Idle))
+		case s.State == store.SessionRunning && stalled[s.ID].ID == s.ID:
+			reason := fmt.Sprintf("no activity for more than %s", m.cfg.StallTimeout)
+			if stalled[s.ID].CardOpen {
+				reason = fmt.Sprintf("waited more than %s on an unanswered card", m.cfg.StallTimeout)
+			}
+			m.end(ctx, s, store.SessionStopped, outcomeStalled, actorController, reason)
 		default:
 			keep[s.Pod] = true
 			active++

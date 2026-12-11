@@ -203,3 +203,36 @@ func (s *Store) AppendHostEvent(ctx context.Context, sessionID, seq int64, turnI
 	})
 	return ev, err
 }
+
+// StalledSession is a running session that has stored nothing for a while.
+type StalledSession struct {
+	ID int64
+	// CardOpen is set when the last thing it stored is a permission card
+	// still waiting for an answer.
+	CardOpen bool
+}
+
+// StalledSessions returns the running sessions that have stored no SDK
+// message or permission card for olderThan, counting from when each started.
+// Real work stores progress (a running tool reports every 30s), so a session
+// this quiet is waiting on a card nobody answered, or its host is stuck.
+// Events before a session started are not its own: an earlier session's
+// unanswered card does not count against a new one.
+func (s *Store) StalledSessions(ctx context.Context, olderThan time.Duration) ([]StalledSession, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT s.id, coalesce(last.kind = 'permission_request' AND NOT EXISTS (
+			SELECT 1 FROM events d WHERE d.thread_id = s.thread_id AND d.kind = 'permission_decision'
+			AND d.payload->>'id' = last.payload->>'id'), false)
+		FROM sessions s
+		LEFT JOIN LATERAL (
+			SELECT e.kind, e.payload, e.created_at FROM events e
+			WHERE e.thread_id = s.thread_id AND e.kind IN ('sdk', 'permission_request') AND e.created_at >= s.started_at
+			ORDER BY e.seq DESC LIMIT 1
+		) last ON true
+		WHERE s.state = 'running' AND greatest(s.started_at, last.created_at) < now() - make_interval(secs => $1)
+		ORDER BY s.id`, olderThan.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[StalledSession])
+}

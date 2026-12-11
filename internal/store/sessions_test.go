@@ -3,8 +3,10 @@ package store
 import (
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newThread(t *testing.T, s *Store) Thread {
@@ -139,5 +141,87 @@ func TestOnlyTokenHashIsStored(t *testing.T) {
 	if _, err := s.pool.Exec(ctx,
 		`INSERT INTO sessions (thread_id, pod, token_hash) VALUES ($1, 'pod', $2)`, other.ID, []byte(token)); err == nil {
 		t.Error("schema accepted a token_hash that is not 32 bytes")
+	}
+}
+
+func TestStalledSessions(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	// age moves a thread's events and its sessions' starts back by d.
+	age := func(threadID int64, d time.Duration) {
+		t.Helper()
+		secs := d.Seconds()
+		if _, err := s.pool.Exec(ctx, `UPDATE events SET created_at = created_at - make_interval(secs => $2) WHERE thread_id = $1`, threadID, secs); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE sessions SET started_at = started_at - make_interval(secs => $2) WHERE thread_id = $1`, threadID, secs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	running := func(threadID int64, token string) Session {
+		t.Helper()
+		sess := newSession(t, s, threadID, token)
+		if _, err := s.SetSessionState(ctx, sess.ID, SessionRunning); err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+	event := func(threadID int64, kind, payload string) {
+		t.Helper()
+		if _, err := s.AppendEvent(ctx, threadID, nil, kind, []byte(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Working: a fresh SDK message.
+	working := newThread(t, s)
+	running(working.ID, "working")
+	event(working.ID, "sdk", `{"type":"tool_progress"}`)
+
+	// Quiet for two hours after an SDK message.
+	quiet := newThread(t, s)
+	quietSess := running(quiet.ID, "quiet")
+	event(quiet.ID, "sdk", `{"type":"assistant"}`)
+	event(quiet.ID, "workspace", `{}`) // a reconnect is not activity
+	age(quiet.ID, 2*time.Hour)
+
+	// Parked on an open card for two hours.
+	parked := newThread(t, s)
+	parkedSess := running(parked.ID, "parked")
+	event(parked.ID, "permission_request", `{"id":"card-1"}`)
+	age(parked.ID, 2*time.Hour)
+
+	// A card answered, then quiet: stalled, but not on a card.
+	answered := newThread(t, s)
+	answeredSess := running(answered.ID, "answered")
+	event(answered.ID, "permission_request", `{"id":"card-2"}`)
+	event(answered.ID, "permission_decision", `{"id":"card-2","allow":true}`)
+	age(answered.ID, 2*time.Hour)
+
+	// An earlier session's open card, and a new session that just started.
+	fresh := newThread(t, s)
+	old := running(fresh.ID, "old")
+	event(fresh.ID, "permission_request", `{"id":"card-3"}`)
+	if _, err := s.EndSession(ctx, old.ID, SessionStopped, "stopped"); err != nil {
+		t.Fatal(err)
+	}
+	age(fresh.ID, 2*time.Hour)
+	running(fresh.ID, "new")
+
+	// Idle for two hours: the idle rule's, not this one's.
+	idle := newThread(t, s)
+	newSession(t, s, idle.ID, "idle")
+	age(idle.ID, 2*time.Hour)
+	if _, err := s.pool.Exec(ctx, `UPDATE sessions SET state = 'idle' WHERE thread_id = $1`, idle.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.StalledSessions(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []StalledSession{{ID: quietSess.ID}, {ID: parkedSess.ID, CardOpen: true}, {ID: answeredSess.ID}}
+	if !slices.Equal(got, want) {
+		t.Errorf("StalledSessions = %+v, want %+v", got, want)
 	}
 }

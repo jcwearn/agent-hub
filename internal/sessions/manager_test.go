@@ -29,10 +29,12 @@ type fakeStore struct {
 	threads  map[int64]store.Thread
 	deleted  map[int64]time.Time
 	sessions []store.Session
-	hashes   map[int64][]byte
-	turns    []store.Turn
-	events   []store.Event
-	audit    []store.AuditEvent
+	// stalled is what StalledSessions reports, by session id.
+	stalled map[int64]bool
+	hashes  map[int64][]byte
+	turns   []store.Turn
+	events  []store.Event
+	audit   []store.AuditEvent
 }
 
 func newFakeStore(threadIDs ...int64) *fakeStore {
@@ -116,6 +118,18 @@ func (f *fakeStore) LiveSession(_ context.Context, threadID int64) (store.Sessio
 		}
 	}
 	return store.Session{}, store.ErrNotFound
+}
+
+func (f *fakeStore) StalledSessions(context.Context, time.Duration) ([]store.StalledSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []store.StalledSession
+	for _, s := range f.sessions {
+		if card, ok := f.stalled[s.ID]; ok && s.State == store.SessionRunning {
+			out = append(out, store.StalledSession{ID: s.ID, CardOpen: card})
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeStore) LiveSessions(context.Context) ([]store.Session, error) {
@@ -222,6 +236,7 @@ func testConfig() Config {
 		Idle:           15 * time.Minute,
 		StartTimeout:   5 * time.Minute,
 		SilenceTimeout: 2 * time.Minute,
+		StallTimeout:   time.Hour,
 		Retention:      30 * 24 * time.Hour,
 		PurgeAfter:     7 * 24 * time.Hour,
 		Interval:       time.Minute,
@@ -469,6 +484,26 @@ func TestReconcile(t *testing.T) {
 			},
 			wantState: store.SessionStopped,
 			wantIn:    "idle",
+		},
+		{
+			name: "waiting on a card too long",
+			setup: func(t *testing.T, h *harness, s store.Session) {
+				h.st.setSession(s.ID, store.SessionRunning, h.now)
+				h.st.stalled = map[int64]bool{s.ID: true}
+				h.m.Heartbeat(s.ID)
+			},
+			wantState: store.SessionStopped,
+			wantIn:    "waited more than 1h0m0s on an unanswered card",
+		},
+		{
+			name: "running with no activity too long",
+			setup: func(t *testing.T, h *harness, s store.Session) {
+				h.st.setSession(s.ID, store.SessionRunning, h.now)
+				h.st.stalled = map[int64]bool{s.ID: false}
+				h.m.Heartbeat(s.ID)
+			},
+			wantState: store.SessionStopped,
+			wantIn:    "no activity for more than 1h0m0s",
 		},
 		{
 			name: "running past the idle time",

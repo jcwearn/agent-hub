@@ -225,6 +225,37 @@ describe('Composer autocomplete', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('no session')
   })
 
+  it('cycles the mode on Shift+Tab with nothing focused', async () => {
+    const onCycleMode = vi.fn().mockResolvedValue(undefined)
+    render(
+      <Composer busy={false} onSend={vi.fn()} onInterrupt={vi.fn()} onCycleMode={onCycleMode} />,
+    )
+    expect(document.activeElement).toBe(document.body)
+    await userEvent.keyboard('{Shift>}{Tab}{/Shift}')
+    expect(onCycleMode).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves Shift+Tab alone in other fields and in dialogs', async () => {
+    const onCycleMode = vi.fn().mockResolvedValue(undefined)
+    render(
+      <>
+        <input aria-label="Other field" />
+        <div role="dialog">
+          <button>In a dialog</button>
+        </div>
+        <Composer busy={false} onSend={vi.fn()} onInterrupt={vi.fn()} onCycleMode={onCycleMode} />
+      </>,
+    )
+    for (const el of [
+      screen.getByRole('textbox', { name: 'Other field' }),
+      screen.getByRole('button', { name: 'In a dialog' }),
+    ]) {
+      el.focus()
+      await userEvent.keyboard('{Shift>}{Tab}{/Shift}')
+    }
+    expect(onCycleMode).not.toHaveBeenCalled()
+  })
+
   it('leaves Shift+Tab to move focus without onCycleMode', async () => {
     render(<Composer busy={false} onSend={vi.fn()} onInterrupt={vi.fn()} />)
     const box = screen.getByRole('textbox', { name: 'Message' })

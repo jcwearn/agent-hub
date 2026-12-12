@@ -38,6 +38,8 @@ type fakeGitHub struct {
 	mu     sync.Mutex
 	tokens []string
 	refs   map[string]string // repo ref -> sha, as GitHub has them
+	// refDelay slows RefSHA, as a round trip to GitHub would.
+	refDelay time.Duration
 }
 
 func (f *fakeGitHub) Token(_ context.Context, repos []string, access github.Access) (string, error) {
@@ -80,6 +82,10 @@ func (f *fakeGitHub) Node(_ context.Context, id string) (github.NodeInfo, error)
 }
 
 func (f *fakeGitHub) RefSHA(_ context.Context, repo, ref string) (string, error) {
+	f.mu.Lock()
+	delay := f.refDelay
+	f.mu.Unlock()
+	time.Sleep(delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.refs[repo+" "+ref], nil
@@ -626,6 +632,21 @@ func TestPushCreatesAndOwnsAgentBranch(t *testing.T) {
 	res = r.push(t, sessionToken, "octo/infra", pushBody("report-status", RefUpdate{shaA, shaB, "refs/heads/agent/new"}), nil)
 	if !strings.Contains(res.body, "approval first") {
 		t.Errorf("other repo = %q", res.body)
+	}
+}
+
+// The push's response must not end before the branch is recorded, or the
+// agent's next push could find it not yet the thread's.
+func TestPushRecordedBeforeResponseEnds(t *testing.T) {
+	r := newRig(t)
+	r.gh.refDelay = 100 * time.Millisecond
+	res := r.push(t, sessionToken, "octo/app", pushBody("report-status", RefUpdate{sha0, shaA, "refs/heads/agent/slow"}), nil)
+	if res.body != "000eunpack ok\n0000" {
+		t.Fatalf("push = %d %q", res.code, res.body)
+	}
+	owner, ok, err := r.st.AgentRefOwner(t.Context(), "octo/app", "refs/heads/agent/slow")
+	if !ok || err != nil || owner != r.thread {
+		t.Fatalf("owner = %d, %v, %v", owner, ok, err)
 	}
 }
 

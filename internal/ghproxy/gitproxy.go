@@ -135,13 +135,24 @@ func (p *Proxy) push(w http.ResponseWriter, r *http.Request, sess store.Session,
 	}
 
 	r.Header = header
-	p.gitUpstream(w, r, repo, "git-receive-pack", github.Write, io.MultiReader(bytes.NewReader(raw), br), -1)
+	p.gitUpstream(unsized{w}, r, repo, "git-receive-pack", github.Write, io.MultiReader(bytes.NewReader(raw), br), -1)
 	for _, d := range decisions {
 		if d.Create {
 			p.recordCreated(r.Context(), sess, repo, d.Update)
 		}
 	}
 }
+
+// unsized drops the upstream Content-Length, so the client sees the end of
+// a push's response only when the handler returns, after recordCreated.
+type unsized struct{ http.ResponseWriter }
+
+func (w unsized) WriteHeader(code int) {
+	w.Header().Del("Content-Length")
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w unsized) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // grantPush lets a push whose refs are allowed or need approval through if
 // the thread holds a grant for every ref that needs one, using them up. A

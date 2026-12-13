@@ -8,7 +8,7 @@ import { query, type PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import { controllerAttachments, messageContent } from './attachments.ts'
 import { Files } from './files.ts'
 import { Forwarder } from './ghforward.ts'
-import { Host } from './host.ts'
+import { Host, sessionSettings } from './host.ts'
 import {
   agentHubServer,
   agentHubTools,
@@ -107,9 +107,7 @@ const host: Host = new Host({
     skills: 'all',
     model: process.env.MODEL || undefined,
     env,
-    // Compact well before the model's window fills, and keep long Bash output
-    // (default 30000 chars) in a file with a preview instead of in context.
-    settings: { autoCompactWindow: 200_000, bashOutputMaxChars: 12_000 },
+    settings: sessionSettings,
     stderr: (line) => process.stderr.write(line),
     allowedTools: agentHubTools,
   },

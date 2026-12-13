@@ -700,8 +700,10 @@ func (r *Relay) SetMode(ctx context.Context, threadID int64, mode string) error 
 	return r.send(ctx, threadID, setModeFrame{Type: "set_mode", Mode: mode})
 }
 
-// Decision is the user's answer to a permission request. Answers, Mode and
-// Remember go only with Allow; the API checks that.
+// Decision is the user's answer to a permission request. Mode and Remember go
+// only with Allow; the API checks that. Answers on a deny are the record of a
+// partly answered AskUserQuestion: Message tells the model about them, and
+// only the stored decision keeps them.
 type Decision struct {
 	Allow bool `json:"allow"`
 	// Message is told to the model on a deny.
@@ -738,10 +740,15 @@ func (r *Relay) Decide(ctx context.Context, threadID int64, id string, d Decisio
 			return err
 		}
 	}
-	if err := r.send(ctx, threadID, permissionDecisionFrame{
+	f := permissionDecisionFrame{
 		Type: "permission_decision", ID: id, Allow: d.Allow, Message: d.Message,
-		Answers: d.Answers, Mode: d.Mode, Remember: d.Remember,
-	}); err != nil {
+		Mode: d.Mode, Remember: d.Remember,
+	}
+	// agent-host takes answers only with allow, and would drop the frame.
+	if d.Allow {
+		f.Answers = d.Answers
+	}
+	if err := r.send(ctx, threadID, f); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(struct {

@@ -37,6 +37,11 @@ describe('preview states', () => {
     ] as const) {
       expect(by(name).items.some((x) => x.kind === 'permission' && x.toolName === tool)).toBe(true)
     }
+    expect(
+      by('decided').items.some(
+        (x) => x.kind === 'permission' && x.decision?.allow === false && x.decision.answers,
+      ),
+    ).toBe(true)
     expect(by('handoff').items.some((x) => x.kind === 'handoff')).toBe(true)
     expect(by('merge').items.some((x) => x.kind === 'handoff' && x.cardKind === 'merge')).toBe(true)
     for (const [name, status] of [

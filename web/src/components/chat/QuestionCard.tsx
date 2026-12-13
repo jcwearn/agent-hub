@@ -3,13 +3,13 @@ import { ChevronLeft, MessageCircleQuestion } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { CardFrame, Footer, type Permission } from './PermissionCard'
-import { answerText, OTHER, questionsOf, type Answer, type Question } from './cards'
+import { answerText, chatMessage, OTHER, questionsOf, type Answer, type Question } from './cards'
 import { useDecision } from './decision'
 
 /** AskUserQuestion, one question at a time as in Claude Code: options (one,
  * or several with multiSelect), an "Other" box, then a summary to submit.
- * "Reply in chat instead" declines so the user can answer in their own
- * words. */
+ * "Chat about this" declines so the user can talk it over, handing the agent
+ * the answers given so far and the questions still open. */
 export function QuestionCard({ threadId, item }: { threadId: number; item: Permission }) {
   const { sending, error, decide } = useDecision(threadId, item.id)
   const questions = questionsOf(item.input)
@@ -27,11 +27,17 @@ export function QuestionCard({ threadId, item }: { threadId: number; item: Permi
       allow: true,
       answers: Object.fromEntries(questions.map((q, i) => [q.question, answerText(answers[i]!)])),
     })
-  const decline = () =>
+  const chatAbout = () => {
+    const given = questions.flatMap((q, i) => {
+      const text = answerText(answers[i]!)
+      return text ? [[q.question, text] as const] : []
+    })
     decide({
       allow: false,
-      message: 'The user chose to answer in the chat instead. Wait for their message.',
+      message: chatMessage(questions, answers, step),
+      ...(given.length && { answers: Object.fromEntries(given) }),
     })
+  }
 
   if (!open) {
     const d = item.decision
@@ -42,7 +48,7 @@ export function QuestionCard({ threadId, item }: { threadId: number; item: Permi
         done={
           <>
             <MessageCircleQuestion className="size-4 shrink-0" aria-hidden />
-            {d ? (d.allow ? 'Answered' : 'Answering in the chat instead') : 'Question'}
+            {d ? (d.allow ? 'Answered' : 'Discussing in the chat') : 'Question'}
             {d?.by && ` (${d.by})`}
           </>
         }
@@ -51,7 +57,11 @@ export function QuestionCard({ threadId, item }: { threadId: number; item: Permi
           {questions.map((q) => (
             <div key={q.question}>
               <dt className="text-muted-foreground">{q.question}</dt>
-              {d?.answers?.[q.question] && <dd>→ {d.answers[q.question]}</dd>}
+              {d?.answers?.[q.question] ? (
+                <dd>→ {d.answers[q.question]}</dd>
+              ) : (
+                d && !d.allow && <dd className="text-muted-foreground">→ in the chat</dd>
+              )}
             </div>
           ))}
         </dl>
@@ -159,9 +169,9 @@ export function QuestionCard({ threadId, item }: { threadId: number; item: Permi
           variant="outline"
           className="ml-auto"
           disabled={sending}
-          onClick={decline}
+          onClick={chatAbout}
         >
-          Reply in chat instead
+          {onSummary ? 'Chat about these' : 'Chat about this'}
         </Button>
       </div>
       <Footer expired={item.expired} error={error} />

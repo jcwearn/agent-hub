@@ -528,7 +528,7 @@ export const states: PreviewState[] = [
   {
     name: 'decided',
     description:
-      'Answered questions, an approved plan and an allowed command, folded to one line each',
+      'Answered questions, questions taken to the chat, an approved plan and an allowed command, folded to one line each',
     title: 'HTTP client retries',
     events: [
       ...conversation.slice(0, 7),
@@ -542,6 +542,22 @@ export const states: PreviewState[] = [
           allow: true,
           by: 'you@example.com',
           answers: { 'How many attempts?': '4' },
+        },
+      },
+      ask('q2', 'AskUserQuestion', {
+        questions: [
+          { question: 'Back off how?', options: [{ label: 'Exponential' }, { label: 'Fixed' }] },
+          { question: 'Retry on 429?', options: [{ label: 'Yes' }, { label: 'No' }] },
+        ],
+      }),
+      {
+        kind: 'permission_decision',
+        payload: {
+          id: 'q2',
+          allow: false,
+          by: 'you@example.com',
+          message: 'The user wants to talk about these questions in the chat before answering.',
+          answers: { 'Back off how?': 'Exponential' },
         },
       },
       ask('p1', 'ExitPlanMode', { plan }),

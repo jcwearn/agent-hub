@@ -236,8 +236,9 @@ export function setMode(threadId: number, mode: Mode): Promise<Thread> {
   return request<Thread>('PATCH', `/api/threads/${threadId}/mode`, { mode })
 }
 
-/** An answer to a permission request. answers, mode and remember go only
- * with allow. */
+/** An answer to a permission request. mode and remember go only with allow;
+ * answers on a deny are kept for the card ("chat about this") and never reach
+ * the agent. */
 export interface DecisionBody {
   allow: boolean
   /** Told to the model on a deny. */

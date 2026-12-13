@@ -119,12 +119,62 @@ describe('QuestionCard', () => {
     expect(body(fetchMock)).toEqual({ allow: true, answers: { 'Which library?': 'temporal' } })
   })
 
-  it('can decline so the user replies in chat', async () => {
+  it('chats about a question, keeping the answers given so far', async () => {
     const fetchMock = stubFetch()
     render(<QuestionCard threadId={3} item={ask} />)
-    await userEvent.click(screen.getByRole('button', { name: 'Reply in chat instead' }))
-    expect(body(fetchMock)).toMatchObject({ allow: false })
-    expect(body(fetchMock).message).toMatch(/answer in the chat/)
+    await userEvent.click(screen.getByRole('radio', { name: /date-fns/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Chat about this' }))
+    const b = body(fetchMock)
+    expect(b).toMatchObject({ allow: false, answers: { 'Which library?': 'date-fns' } })
+    expect(Object.keys(b.answers)).toEqual(['Which library?'])
+    expect(b.message).toContain(`Answered (use these and don't ask them again):
+- "Which library?" → date-fns
+Still open:
+- "Which targets?" ← the one they want to discuss`)
+  })
+
+  it('chats about the first question with nothing answered', async () => {
+    const fetchMock = stubFetch()
+    render(<QuestionCard threadId={3} item={ask} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Chat about this' }))
+    const b = body(fetchMock)
+    expect(b.allow).toBe(false)
+    expect('answers' in b).toBe(false)
+    expect(b.message).not.toContain('Answered')
+    expect(b.message).toContain(
+      '- "Which library?" ← the one they want to discuss\n- "Which targets?"',
+    )
+  })
+
+  it('chats about every answer from the summary', async () => {
+    const fetchMock = stubFetch()
+    render(<QuestionCard threadId={3} item={ask} />)
+    await userEvent.click(screen.getByRole('radio', { name: /luxon/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /node/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Chat about these' }))
+    const b = body(fetchMock)
+    expect(b).toMatchObject({
+      allow: false,
+      answers: { 'Which library?': 'luxon', 'Which targets?': 'node' },
+    })
+    expect(b.message).toMatch(/before confirming/)
+    expect(b.message).not.toContain('Still open')
+  })
+
+  it('shows partial answers once the user chose to chat', () => {
+    render(
+      <QuestionCard
+        threadId={3}
+        item={{
+          ...ask,
+          decision: { allow: false, by: 'me', answers: { 'Which library?': 'luxon' } },
+        }}
+      />,
+    )
+    expect(screen.getByText(/Discussing in the chat/)).toBeTruthy()
+    expect(screen.getByText('→ luxon')).toBeTruthy()
+    expect(screen.getByText('→ in the chat')).toBeTruthy()
   })
 
   it('shows the answers once decided', () => {

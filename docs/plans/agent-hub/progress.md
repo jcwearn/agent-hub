@@ -1,6 +1,6 @@
 # Progress: agent-hub
 
-## Current Status: In Progress (Phases 0–5 complete; Phase 6 secret handoff in progress)
+## Current Status: In Progress (Phases 0–6 complete; Phase 7 next)
 
 | Phase | Status | Updated | Notes |
 |-------|--------|---------|-------|
@@ -10,7 +10,7 @@
 | 3. Guardrails and credential isolation | Complete | 2026-12-07 | 3.0–3.6 merged (#17–#23, 0.13.0); G1 done; k3s-cluster K1 (#1314), K2 (#1316) and the bot-login fix (#1318) deployed; R1 rulesets applied to the 9 public repos; every live check passed |
 | 4. Claude Code parity | Complete | 2026-12-08 | Planned as 4.0–4.9 (agent-hub) and K1–K3 (k3s-cluster); 4.1–4.9 merged (#27–#34, #38, #39), mobile layout fixes (#37); K1–K3 deployed (k3s-cluster #1319, #1321, #1323; 0.24.0); live acceptance and phone re-check passed 2026-12-08; 0.25.0 deployed (k3s-cluster #1325) |
 | 5. UI/UX | Complete | 2026-12-08 | 5.0–5.6 (#42–#48, 0.31.0) and the polish pass 5.7–5.10 (#49–#53, 0.35.0), deployed via k3s-cluster #1326 and #1327 |
-| 6. Secret handoff | In Progress | 2026-12-11 | 6.0–6.4 merged (#55, #63, #67, #70, #71, #72); K1 deployed (k3s-cluster #1335); the end-to-end acceptance and #71's screenshots remain |
+| 6. Secret handoff | Complete | 2026-12-13 | 6.0–6.4 merged (#55, #63, #67, #70, #71, #72); K1 deployed (k3s-cluster #1335); live acceptance passed in thread 34 (k3s-cluster #1358, #1359); #71's screenshots added; follow-up #98 (attribution off, curl and crane) |
 | 7. Audit and notifications | Not Started | — | — |
 | 8. Multi-agent orchestration | Not Started | — | — |
 
@@ -1240,3 +1240,19 @@
       - an agent adding an app raises a card, the owner creates the values, and after the merge the agent reports SecretSynced;
       - a `shared.*`, other-namespace or `bitwarden-cloudflare` key raises an approval card first.
     - #71's screenshots, once a browser runs in the session image: `make screenshots STATES="secret-approval secret"`, pushed to `screenshots/pr-71`, with the table appended to #71's body.
+- 2026-12-13: **Phase 6 is complete.**
+  - #71's screenshots: taken on the owner's Mac (installed Chrome), pushed to `screenshots/pr-71`, with the table in #71's body.
+  - Live acceptance, thread 34 (`@k3s-cluster`):
+    - Own key: the agent added `apps/secret-test/` (k3s-cluster #1358) as a draft PR and called `request_secret`, and the card asked only for creation. The owner created the value and tapped Created, and the agent marked the PR ready. After the merge, it reported `secret-test/test-secret` `SecretSynced` with the pod Ready, since the pod's probes need the mounted key to be non-empty.
+    - Approval first: a second key reading `shared.something.OTHER` (k3s-cluster #1359) raised an approval card ("shared credential") before any create step. Declined with "Not now"; the PR stayed a draft.
+    - "The secret API accepts no value field": `TestRequestSecret` and `TestAnswerSecret` (`internal/server/secrets_test.go`), plus the store test that no `secret_requests` column looks like it holds a value.
+    - Working as intended: the policy hook refused `kubectl get secret`, and session RBAC refused `flux reconcile` (Flux synced on its own).
+  - Found in the thread and fixed in #98:
+    - Sessions don't load the owner's user settings, so commits and PRs got the SDK's default Claude attribution. `sessionSettings` (`agent-host/src/host.ts`) now turns it off.
+    - The session image had no `curl` and no registry tool, so the agent couldn't look up a new image's digest. The final stage now has `curl` (apt) and `crane` (digest-pinned image).
+    - After #98's release, the session image digest needs bumping in k3s-cluster.
+  - Clean-up left to the owner:
+    - close k3s-cluster #1359;
+    - remove `apps/secret-test/`;
+    - delete `secret-test.test-secret.TOKEN` from Bitwarden.
+  - Next: Phase 7 (audit and notifications), to be broken into 7.x in plan.md.

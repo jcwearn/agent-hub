@@ -455,6 +455,23 @@ describe('transcript', () => {
     expect(t.mode).toBe('default')
   })
 
+  it('keeps the answers a deny carried ("chat about this")', () => {
+    seq = 0
+    const t = fold(
+      ev('permission_request', { id: 'q', toolName: 'AskUserQuestion', input: {} }),
+      ev('permission_decision', {
+        id: 'q',
+        allow: false,
+        by: 'me',
+        message: 'Talk it over',
+        answers: { 'Which?': 'a' },
+      }),
+    )
+    expect(t.items[0]).toMatchObject({
+      decision: { allow: false, message: 'Talk it over', answers: { 'Which?': 'a' } },
+    })
+  })
+
   it("forgets the reported mode when the session ends, so the thread's shows", () => {
     for (const state of ['stopped', 'crashed']) {
       let t = reduce(emptyTranscript, ev('agent_state', { turn: 'idle', tasks: [], mode: 'plan' }))

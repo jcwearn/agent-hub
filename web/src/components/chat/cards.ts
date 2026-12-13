@@ -90,6 +90,35 @@ export function answerText(a: Answer): string {
     .join(', ')
 }
 
+/** The deny message for "Chat about this", as Claude Code words it: the
+ * answers so far, which the agent keeps, and the questions still open, with
+ * the one the user picked marked. focus past the last question means the
+ * user chose it from the summary, with everything answered. */
+export function chatMessage(questions: Question[], answers: Answer[], focus: number): string {
+  const answered = questions.flatMap((q, i) => {
+    const text = answerText(answers[i]!)
+    return text ? [`- "${q.question}" → ${text}`] : []
+  })
+  const open = questions.flatMap((q, i) =>
+    answerText(answers[i]!)
+      ? []
+      : [`- "${q.question}"${i === focus ? ' ← the one they want to discuss' : ''}`],
+  )
+  if (!open.length)
+    return [
+      'The user answered these questions but wants to talk them over in the chat before confirming:',
+      ...answered,
+      'Wait for their message; ask again only what they want to change.',
+    ].join('\n')
+  return [
+    'The user wants to talk about these questions in the chat before answering.',
+    ...(answered.length ? ["Answered (use these and don't ask them again):", ...answered] : []),
+    'Still open:',
+    ...open,
+    'Wait for their message, then settle the open questions with them.',
+  ].join('\n')
+}
+
 /** At this share of the context window, the plan card offers to approve in a
  * fresh session. */
 export const FRESH_AT = 0.5

@@ -563,6 +563,22 @@ func TestAgentStartedTurnAndControls(t *testing.T) {
 	}
 	live.expect(t, relay.EventPermissionDecision)
 
+	// "Chat about this": a deny keeps the answers given so far in the record,
+	// but agent-host, which takes answers only with allow, gets the message.
+	h.up(t, map[string]any{"type": "permission_request", "id": "req-q", "toolName": "AskUserQuestion", "input": map[string]any{"questions": []any{}}})
+	live.expect(t, relay.EventPermissionRequest)
+	if code, body := r.call(t, http.MethodPost, "/permissions/req-q", `{"allow":false,"message":"Talk it over","answers":{"Which library?":"date-fns"}}`); code != http.StatusNoContent {
+		t.Fatalf("chat about this = %d %s", code, body)
+	}
+	if f := h.read(t); f["allow"] != false || f["message"] != "Talk it over" || f["answers"] != nil {
+		t.Errorf("frame = %v", f)
+	}
+	var chatted relay.Decision
+	_ = json.Unmarshal(live.expect(t, relay.EventPermissionDecision)[0].stored().Payload, &chatted)
+	if chatted.Allow || chatted.Answers["Which library?"] != "date-fns" {
+		t.Errorf("recorded decision = %+v", chatted)
+	}
+
 	// A card for a GitHub action: what it asks to approve is recorded from
 	// agent-host's frame, and approving the card grants it, audited. An
 	// action with no repo gets no grant.
@@ -689,7 +705,7 @@ func TestChatRequestChecks(t *testing.T) {
 		{http.MethodPatch, "/mode", `{"mode":"bypassPermissions"}`, http.StatusUnprocessableEntity},
 		{http.MethodPost, "/permissions/r", `{"allow":true,"mode":"bypassPermissions"}`, http.StatusUnprocessableEntity},
 		{http.MethodPost, "/permissions/r", `{"allow":false,"mode":"plan"}`, http.StatusUnprocessableEntity},
-		{http.MethodPost, "/permissions/r", `{"allow":false,"answers":{"q":"a"}}`, http.StatusUnprocessableEntity},
+		{http.MethodPost, "/permissions/r", `{"allow":false,"answers":{"q":"a"},"remember":true}`, http.StatusUnprocessableEntity},
 		{http.MethodPost, "/permissions/r", `{"allow":false,"remember":true}`, http.StatusUnprocessableEntity},
 		{http.MethodPost, "/permissions/r", `{"allow":true,"answers":{"a":"1","b":"2","c":"3","d":"4","e":"5"}}`, http.StatusUnprocessableEntity},
 		{http.MethodGet, "/events?after=x", "", http.StatusBadRequest},

@@ -494,7 +494,8 @@ func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
 const maxAnswers = 4
 
 // decide answers a permission request: allow or deny, with AskUserQuestion's
-// answers, a mode to switch to (approving a plan), or "don't ask again".
+// answers (on a deny, the ones given before "chat about this"), a mode to
+// switch to (approving a plan), or "don't ask again".
 func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 	var d relay.Decision
 	if !decode(w, r, &d) {
@@ -505,8 +506,8 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 	case d.Mode != "" && !store.ValidMode(d.Mode):
 		writeError(w, http.StatusUnprocessableEntity, store.ErrInvalidMode.Error())
 		return
-	case !d.Allow && (d.Mode != "" || d.Answers != nil || d.Remember):
-		writeError(w, http.StatusUnprocessableEntity, "answers, mode and remember go only with allow")
+	case !d.Allow && (d.Mode != "" || d.Remember):
+		writeError(w, http.StatusUnprocessableEntity, "mode and remember go only with allow")
 		return
 	case len(d.Answers) > maxAnswers:
 		writeError(w, http.StatusUnprocessableEntity, "at most 4 answers")

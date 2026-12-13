@@ -32,6 +32,15 @@ import type {
 import type { Outgoing } from './relay.ts'
 import type { Checkout } from './workspace.ts'
 
+/** Settings every session runs with. Compact well before the model's window
+ * fills, keep long Bash output (default 30000 chars) in a file with a preview
+ * instead of in context, and add no Claude attribution to commits or PRs. */
+export const sessionSettings = {
+  autoCompactWindow: 200_000,
+  bashOutputMaxChars: 12_000,
+  attribution: { commit: '', pr: '', sessionUrl: false },
+} satisfies Options['settings']
+
 export interface HostOptions {
   query: typeof query
   /** Base options; the host adds the prompt stream, resume, canUseTool and

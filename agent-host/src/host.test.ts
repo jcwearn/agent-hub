@@ -7,7 +7,14 @@ import type {
   SDKUserMessage,
   query,
 } from '@anthropic-ai/claude-agent-sdk'
-import { type Git, Host, type HostOptions, repoFromURL, resolveApprovals } from './host.ts'
+import {
+  type Git,
+  Host,
+  type HostOptions,
+  repoFromURL,
+  resolveApprovals,
+  sessionSettings,
+} from './host.ts'
 import type { Checkout } from './workspace.ts'
 import type { Outgoing } from './relay.ts'
 
@@ -250,6 +257,11 @@ test('a refused Bash command is denied with its reason and reported', async () =
   // Plan mode needs auto mode available to run read-only checks without asking.
   assert.equal((fake.options.managedSettings as Record<string, unknown>).disableAutoMode, undefined)
   fake.end()
+})
+
+// The owner's commits and PRs carry no Claude trailer, footer or session link.
+test('session settings turn off commit and PR attribution', () => {
+  assert.deepEqual(sessionSettings.attribution, { commit: '', pr: '', sessionUrl: false })
 })
 
 test('passes the resume id and its own canUseTool to the SDK', () => {

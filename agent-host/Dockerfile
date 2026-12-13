@@ -15,13 +15,15 @@
 # The other tools are copied from their official images, binaries only. Their
 # versions follow what the repos the agent works on use: Go from go.mod, flux
 # from the cluster's FluxInstance, tofu from cloudflare-infra's CI, and yq,
-# kubeconform and kube-linter from k3s-cluster's CI.
+# kubeconform and kube-linter from k3s-cluster's CI. crane looks up the image
+# digests those repos pin.
 
 FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS go
 FROM ghcr.io/fluxcd/flux-cli:v2.10.2@sha256:93ea80c999baa0638323fda24a74780ec74ae28c2866f8a1c8dfb39d0466122f AS flux
 FROM mikefarah/yq:4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613aa7694de6dc71b AS yq
 FROM ghcr.io/opentofu/opentofu:1.13.11-minimal@sha256:e7cb7de7e0da44750e7023987ce7a9792c32965a538d21427dce33015fdb607e AS tofu
 FROM ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e AS kubeconform
+FROM gcr.io/go-containerregistry/crane:v0.22.1@sha256:1f968817b95790bed063f71175aa6b8ff879fa17064020415f3e18bb6e6a36e1 AS crane
 FROM stackrox/kube-linter:v0.8.3@sha256:f2bfce7879206d32f69ab6572c376f916643f54ca291ac38cf7d01ef591ff3f9 AS kube-linter
 # Matches agent-hub's .golangci-lint-version; make lint falls back to go run
 # when they differ.
@@ -69,7 +71,7 @@ FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f42
 # stay a zombie. make runs the repos' checks; gcc and libc6-dev let
 # `go test -race` build (the race detector needs cgo).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git jq ripgrep tini \
+ && apt-get install -y --no-install-recommends ca-certificates curl git jq ripgrep tini \
       make gcc libc6-dev \
       python3 python3-pip python3-venv \
  && rm -rf /var/lib/apt/lists/*
@@ -89,6 +91,7 @@ COPY --from=yq /usr/bin/yq /usr/local/bin/yq
 COPY --from=tofu /usr/local/bin/tofu /usr/local/bin/tofu
 COPY --from=kubeconform /kubeconform /usr/local/bin/kubeconform
 COPY --from=kube-linter /kube-linter /usr/local/bin/kube-linter
+COPY --from=crane /ko-app/crane /usr/local/bin/crane
 COPY --from=golangci-lint /usr/bin/golangci-lint /usr/local/bin/golangci-lint
 
 WORKDIR /opt/agent-host

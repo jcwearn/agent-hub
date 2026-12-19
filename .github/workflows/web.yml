@@ -16,4 +16,4 @@ jobs:
       contents: read
     # Renovate keeps this digest current and the comment naming its exact
     # release. Never `# v1`: it fails zizmor's ref-version-mismatch audit.
-    uses: jcwearn/workflows/.github/workflows/node-ci.yaml@8280878c02f619b420fa36e4f6a583291a2d53ad # v1.9.4
+    uses: jcwearn/workflows/.github/workflows/node-ci.yaml@f9d11cbdc670c87b0a156587705ad04fa6268c00 # v1.9.5

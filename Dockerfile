@@ -4,7 +4,7 @@
 #
 # Base images are pinned by digest; Renovate bumps them.
 
-FROM node:26-slim@sha256:93330489917cc57bb5e8a42bed374e39b892d93bb7b8389b61e2a139f434016c AS web
+FROM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS web
 
 WORKDIR /src
 

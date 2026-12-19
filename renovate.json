@@ -11,6 +11,14 @@
       "depNameTemplate": "golangci/golangci-lint",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "description": "The agent-host image pins playwright-core for its headless Chromium; it must match the root package-lock.json (agent-host/src/screenshot.test.ts checks).",
+      "customType": "regex",
+      "managerFilePatterns": ["/^agent-host/Dockerfile$/"],
+      "matchStrings": ["ARG PLAYWRIGHT_VERSION=(?<currentValue>\\S+)"],
+      "depNameTemplate": "playwright-core",
+      "datasourceTemplate": "npm"
     }
   ]
 }

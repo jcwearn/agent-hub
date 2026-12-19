@@ -29,7 +29,7 @@ FROM stackrox/kube-linter:v0.8.3@sha256:f2bfce7879206d32f69ab6572c376f916643f54c
 # when they differ.
 FROM golangci/golangci-lint:v2.16.0@sha256:8e228091f8898f4c47250baee41ec2a45efe3a4e8d34872a3d041b05ce86ff93 AS golangci-lint
 
-FROM node:26-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS tools
+FROM node:26-slim@sha256:93330489917cc57bb5e8a42bed374e39b892d93bb7b8389b61e2a139f434016c AS tools
 
 ARG TARGETARCH
 ARG GH_VERSION=2.106.1
@@ -65,7 +65,7 @@ RUN set -eu; \
     tar -xzf /tmp/kustomize.tgz -C /tmp kustomize; \
     install -m 0755 /tmp/kustomize /usr/local/bin/kustomize
 
-FROM node:26-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b
+FROM node:26-slim@sha256:93330489917cc57bb5e8a42bed374e39b892d93bb7b8389b61e2a139f434016c
 
 # tini as PID 1: Node reaps nothing, so a killed tool process would otherwise
 # stay a zombie. make runs the repos' checks; gcc and libc6-dev let

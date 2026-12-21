@@ -79,7 +79,7 @@ RUN apt-get update \
 # Chromium's headless shell and its system libraries, for `make screenshots`.
 # An early layer, so code changes don't re-pull it. The version must match
 # playwright-core in the root package.json (src/screenshot.test.ts checks).
-ARG PLAYWRIGHT_VERSION=1.66.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN npx -y playwright-core@${PLAYWRIGHT_VERSION} install --with-deps --only-shell chromium \
  && rm -rf /var/lib/apt/lists/* /root/.npm
